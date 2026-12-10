@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import React from 'react';
-import { format, addDays, startOfWeek, subWeeks, isBefore, addHours, parseISO, isSameDay } from 'date-fns';
+import { format, addDays, startOfWeek, subWeeks, parseISO, isSameDay } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { User, socket } from '../App';
 import { ChevronLeft, ChevronRight, Copy, Lock, Search, Filter, Calendar as CalendarIcon, Camera, Info, Wand2, X, Trash2, Loader2, Users, Eye, EyeOff, AlertCircle } from 'lucide-react';
@@ -17,7 +17,6 @@ export const normalizeDept = (dept?: string) => {
     .replace(/^(ban|bộ phận|khối|phòng|tổ|đội|bp\.?)\s+/gi, '')
     .trim();
 
-  // Normalize all variations of Management / Quản lý / Quản trị / Admin / BQL / QL / Ban Giám Đốc / Điều Hành
   if (
     d.includes('quản') ||
     d.includes('admin') ||
@@ -34,7 +33,6 @@ export const normalizeDept = (dept?: string) => {
     return 'quản lý';
   }
 
-  // Common synonyms for standard departments
   if (d.includes('bán hàng') || d.includes('ban hang') || d === 'sale' || d === 'sales') return 'bán hàng';
   if (d.includes('thu ngân') || d.includes('thu ngan') || d === 'cashier') return 'thu ngân';
   if (d.includes('kỹ thuật') || d.includes('ky thuat') || d === 'it') return 'kỹ thuật';
@@ -101,6 +99,9 @@ interface Announcement {
   department?: string;
 }
 
+const isAdminAccount = (emp: Employee) => {
+  return emp.role?.trim().toLowerCase() === 'admin' || emp.code?.trim().toUpperCase() === 'ADMIN';
+};
 
 const isEmployeeActiveInWeek = (emp: Employee, weekStartStr: string, weekEndStr: string) => {
   if (emp.start_date && emp.start_date > weekEndStr) return false;
@@ -139,7 +140,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
     setViewMode('all');
   }, []);
 
-  const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 }); // Monday
+  const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 });
   const weekDays = Array.from({ length: 7 }).map((_, i) => addDays(weekStart, i));
   const weekStartStr = format(weekDays[0], 'yyyy-MM-dd');
   const weekEndStr = format(weekDays[6], 'yyyy-MM-dd');
@@ -192,12 +193,13 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
   const filteredEmployees = useMemo(() => {
     const DEPARTMENTS = ['Quản lý', 'Bán hàng', 'Thu ngân', 'Kỹ thuật', 'Giao vận', 'Kho'];
-    const ROLES = ['Admin', 'Tổ trưởng', 'Nhân viên'];
+    const ROLES = ['Tổ trưởng', 'Nhân viên'];
 
     return employees
       .filter(e => {
-        // Management & Admin department must ALWAYS be displayed on the schedule
-        const isManagement = e.role === 'Admin' || normalizeDept(e.department) === 'quản lý';
+        if (isAdminAccount(e)) return false;
+
+        const isManagement = normalizeDept(e.department) === 'quản lý';
         const isHidden = !isManagement && (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true);
         if (!showHidden && isHidden) return false;
         if (!showHidden && !isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)) return false;
@@ -233,7 +235,9 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
   const hiddenInCurrentView = useMemo(() => {
     return employees.filter(e => {
-      const isManagement = e.role === 'Admin' || normalizeDept(e.department) === 'quản lý';
+      if (isAdminAccount(e)) return false;
+
+      const isManagement = normalizeDept(e.department) === 'quản lý';
       const isHidden = !isManagement && (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true);
       if (!isHidden && isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)) return false;
       if (viewMode === 'me' && user) return e.id === user.id;
@@ -328,6 +332,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
     if (isMonthLocked) return alert('Tháng này đã khóa lịch!');
     
     const salesEmps = employees.filter(e =>
+      !isAdminAccount(e) &&
       normalizeDept(e.department) === 'bán hàng' &&
       !(e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true) &&
       isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)
@@ -350,13 +355,11 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
     const days = weekDays.map(d => format(d, 'yyyy-MM-dd'));
     
-    // Get current schedules for this week for sales
     const currentWeekSchedules = schedules.filter(s => 
       salesEmps.some(e => e.id === s.employee_id) && 
       days.includes(s.date)
     );
 
-    // Determine OFF days
     const empOffDays = new Map<number, string[]>();
     salesEmps.forEach(emp => empOffDays.set(emp.id, []));
 
@@ -366,7 +369,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
       }
     });
 
-    // Assign missing OFFs to balance staff per day
     for (const emp of salesEmps) {
       if (empOffDays.get(emp.id)?.length === 0) {
         let minOffs = 999;
@@ -394,7 +396,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
       const workingEmps = salesEmps.filter(emp => !empOffDays.get(emp.id)?.includes(day));
       const offEmps = salesEmps.filter(emp => empOffDays.get(emp.id)?.includes(day));
 
-      // Add OFF schedules
       offEmps.forEach(emp => {
         const existing = currentWeekSchedules.find(s => s.employee_id === emp.id && s.date === day);
         if (!existing) {
@@ -412,7 +413,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
       let afternoonPool: Employee[] = [];
       let unassigned = [...workingEmps];
 
-      // Rule: Day before OFF -> Morning
       const nextDay = i < days.length - 1 ? days[i+1] : null;
       if (nextDay) {
         const offNextDay = unassigned.filter(emp => empOffDays.get(emp.id)?.includes(nextDay));
@@ -424,7 +424,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
         });
       }
 
-      // Rule: Day after OFF -> Afternoon
       const prevDay = i > 0 ? days[i-1] : null;
       if (prevDay) {
         const offPrevDay = unassigned.filter(emp => empOffDays.get(emp.id)?.includes(prevDay));
@@ -436,20 +435,16 @@ export default function ScheduleView({ user }: { user: User | null }) {
         });
       }
 
-      // Fill remaining Morning
       while (morningPool.length < 2 && unassigned.length > 0) {
         morningPool.push(unassigned.pop()!);
       }
 
-      // Fill remaining Afternoon
       while (afternoonPool.length < 3 && unassigned.length > 0) {
         afternoonPool.push(unassigned.pop()!);
       }
 
-      // If we still have unassigned, put them in Afternoon
       unassigned.forEach(emp => afternoonPool.push(emp));
 
-      // Assign Tasks for Morning (1 Hotline, 1 Trực cửa)
       let morningHotline: Employee | null = null;
       let morningTruc: Employee | null = null;
 
@@ -480,7 +475,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
         });
       });
 
-      // Assign Tasks for Afternoon (1 Hotline, 1 Trực cửa, 1 Vệ sinh)
       let afternoonHotline = afternoonPool[0];
       let afternoonTruc = afternoonPool[1];
       let afternoonVeSinh = afternoonPool[2];
@@ -558,12 +552,11 @@ export default function ScheduleView({ user }: { user: User | null }) {
     
     if (role === 'Tổ trưởng' && normalizeDept(user?.department) !== normalizeDept(empDept)) return false;
     
-    // 24h lock logic
     if (shiftStartTime) {
       const shiftDateTime = parseISO(`${dateStr}T${shiftStartTime}`);
       const now = new Date();
       const diffHours = (shiftDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
-      if (diffHours < 24 && role !== 'Admin') return false; // Admin can override
+      if (diffHours < 24 && role !== 'Admin') return false;
     }
     
     return true;
@@ -654,6 +647,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
     const standard = ['All', 'Quản lý', 'Bán hàng', 'Thu ngân', 'Kỹ thuật', 'Giao vận', 'Kho'];
     const list = [...standard];
     employees.forEach(e => {
+      if (isAdminAccount(e)) return;
       const d = (e.department || '').trim();
       if (d && !list.some(item => normalizeDept(item) === normalizeDept(d))) {
         list.push(d);
@@ -673,6 +667,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
         <div className="mt-1 text-white font-black tracking-widest text-base sm:text-xl">LỊCH LÀM VIỆC • XUÂN ĐINH MÙI 2027</div>
         <div className="mt-1 text-yellow-200 text-xs sm:text-sm">Chúc mừng năm mới — An khang, thịnh vượng, vạn sự như ý</div>
       </div>
+
       {/* Announcement Popup */}
       {activeAnnouncements.length > 0 && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md flex items-center justify-center z-[200] p-4">
@@ -1342,6 +1337,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
           </div>
         </div>
       )}
+
       {/* Task Management Modal */}
       {showTaskForm && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[110] p-4">
