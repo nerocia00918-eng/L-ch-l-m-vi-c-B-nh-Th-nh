@@ -21,7 +21,7 @@ function getGoogleSheetsUrl() {
 }
 
 let syncTimeout: NodeJS.Timeout | null = null;
-function triggerSync() {
+function triggerSync(immediate = false) {
   const url = getGoogleSheetsUrl();
   if (!url) return;
   if (syncTimeout) clearTimeout(syncTimeout);
@@ -45,7 +45,7 @@ function triggerSync() {
         }),
         redirect: 'follow'
       });
-      
+
       const text = await res.text();
       try {
         const result = JSON.parse(text);
@@ -72,7 +72,7 @@ function triggerSync() {
     } catch (err) {
       console.error('Failed to sync to Google Sheets:', err);
     }
-  }, 2000);
+  }, immediate ? 0 : 2000);
 }
 
 function normalizeDepartmentServer(dept?: string): string {
@@ -158,15 +158,15 @@ async function loadFromGoogleSheets() {
             }
             else if (role.toLowerCase() === 'tổ trưởng') role = 'Tổ trưởng';
             else if (role.toLowerCase() === 'nhân viên') role = 'Nhân viên';
-            
+
             let password = e.password || '';
             if (role === 'Admin' && !password) {
               password = '1234';
             }
-            
+
             const startDate = e.start_date ? String(e.start_date).trim() : '';
             const endDate = e.end_date ? String(e.end_date).trim() : '';
-            
+
             let dept = normalizeDepartmentServer(e.department);
 
             let isHidden = (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true || String(e.is_hidden).toLowerCase() === 'true' || String(e.is_hidden).toLowerCase() === 'ẩn') ? 1 : 0;
@@ -174,10 +174,10 @@ async function loadFromGoogleSheets() {
             if (role === 'Admin' || dept === 'Quản lý') {
               isHidden = 0;
             }
-            
+
             insertEmp.run(e.id, String(e.code || '').trim(), String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
           });
-          
+
           if (!hasAdmin) {
             const insertDefaultAdmin = db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
             insertDefaultAdmin.run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234', '', '', 0);
@@ -391,7 +391,7 @@ const employeeCount = db.prepare('SELECT COUNT(*) as count FROM employees').get(
 if (employeeCount.count === 0) {
   const insertEmployee = db.prepare('INSERT INTO employees (code, name, department, role, phone, password) VALUES (?, ?, ?, ?, ?, ?)');
   insertEmployee.run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234');
-  
+
   const insertEmployeeNoPass = db.prepare('INSERT INTO employees (code, name, department, role, phone) VALUES (?, ?, ?, ?, ?)');
   insertEmployeeNoPass.run('NV001', 'Nguyễn Văn A', 'Bán hàng', 'Nhân viên', '0123456789');
   insertEmployeeNoPass.run('NV002', 'Trần Thị B', 'Quản lý', 'Tổ trưởng', '0987654321');
@@ -421,14 +421,40 @@ async function startServer() {
   app.use(express.json());
 
   // API Routes
+  app.post('/api/login', (req, res) => {
+    const { code, password } = req.body || {};
+    const normalizedCode = String(code || '').trim();
+    const employee = db.prepare('SELECT * FROM employees WHERE LOWER(TRIM(code)) = LOWER(?)').get(normalizedCode) as any;
+
+    if (!employee) {
+      return res.status(404).json({ error: `Mã nhân viên "${normalizedCode}" không tồn tại trong hệ thống!` });
+    }
+
+    const rawRole = String(employee.role || '').trim().toLowerCase();
+    const role = rawRole === 'admin' ? 'Admin' : rawRole === 'tổ trưởng' ? 'Tổ trưởng' : 'Nhân viên';
+
+    if (role === 'Admin') {
+      if (!password) {
+        return res.status(401).json({ error: 'Admin yêu cầu mật khẩu!' });
+      }
+      if (String(password) !== String(employee.password || '')) {
+        return res.status(401).json({ error: 'Mật khẩu không chính xác!' });
+      }
+    }
+
+    const { password: employeePassword, ...user } = employee;
+    res.json({ ...user, role });
+  });
+
   app.get('/api/employees', (req, res) => {
     const employees = db.prepare('SELECT * FROM employees').all() as any[];
     // Ensure Quản lý & Admin department are always unhidden and cleanly named
     const sanitized = employees.map(emp => {
+      const { password, ...rest } = emp;
       const d = (emp.department || '').trim().toLowerCase();
       const isMgmt = emp.role === 'Admin' || d.includes('quản') || d.includes('admin') || d.includes('ql') || d.includes('giám đốc') || d.includes('management');
       return {
-        ...emp,
+        ...rest,
         department: isMgmt ? 'Quản lý' : (emp.department || 'Bán hàng'),
         is_hidden: isMgmt ? 0 : (emp.is_hidden === 1 || emp.is_hidden === '1' || emp.is_hidden === true ? 1 : 0)
       };
@@ -442,12 +468,13 @@ async function startServer() {
       const dept = normalizeDepartmentServer(department);
       const isMgmt = role === 'Admin' || dept === 'Quản lý';
       const hiddenVal = isMgmt ? 0 : (is_hidden ? 1 : 0);
+      const normalizedEndDate = end_date === '' || end_date === null || end_date === undefined ? '' : String(end_date).trim();
 
       const result = db.prepare('INSERT INTO employees (code, name, department, role, phone, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', end_date || '', hiddenVal);
+        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', normalizedEndDate, hiddenVal);
       const newEmployee = db.prepare('SELECT * FROM employees WHERE id = ?').get(result.lastInsertRowid);
       io.emit('employees:updated');
-      triggerSync();
+      triggerSync(true);
       res.json(newEmployee);
     } catch (error) {
       res.status(400).json({ error: 'Mã nhân viên đã tồn tại hoặc lỗi dữ liệu' });
@@ -460,12 +487,13 @@ async function startServer() {
       const dept = normalizeDepartmentServer(department);
       const isMgmt = role === 'Admin' || dept === 'Quản lý';
       const hiddenVal = isMgmt ? 0 : (is_hidden ? 1 : 0);
+      const normalizedEndDate = end_date === '' || end_date === null || end_date === undefined ? '' : String(end_date).trim();
 
       db.prepare('UPDATE employees SET code = ?, name = ?, department = ?, role = ?, phone = ?, start_date = ?, end_date = ?, is_hidden = ? WHERE id = ?')
-        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', end_date || '', hiddenVal, req.params.id);
+        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', normalizedEndDate, hiddenVal, req.params.id);
       io.emit('employees:updated');
       io.emit('schedules:updated');
-      triggerSync();
+      triggerSync(true);
       res.json({ success: true });
     } catch (error) {
       res.status(400).json({ error: 'Mã nhân viên đã tồn tại hoặc lỗi dữ liệu' });
@@ -476,7 +504,7 @@ async function startServer() {
     try {
       const emp = db.prepare('SELECT id, role, department, is_hidden FROM employees WHERE id = ?').get(req.params.id) as any;
       if (!emp) return res.status(404).json({ error: 'Không tìm thấy nhân viên' });
-      
+
       const d = (emp.department || '').toLowerCase();
       const isMgmt = emp.role === 'Admin' || d.includes('quản') || d.includes('admin') || d.includes('ql') || d.includes('giám đốc');
       if (isMgmt) {
@@ -546,7 +574,7 @@ async function startServer() {
 
   app.post('/api/schedules', (req, res) => {
     const { date, employee_id, shift_id, task, status, note } = req.body;
-    
+
     // Check locked month
     const month = date.substring(0, 7);
     const isLocked = db.prepare('SELECT * FROM locked_months WHERE month = ?').get(month);
@@ -555,7 +583,7 @@ async function startServer() {
     }
 
     const existing = db.prepare('SELECT id FROM schedules WHERE date = ? AND employee_id = ?').get(date, employee_id) as { id: number };
-    
+
     if (existing) {
       db.prepare('UPDATE schedules SET shift_id = ?, task = ?, status = ?, note = ? WHERE id = ?')
         .run(shift_id, task, status, note || '', existing.id);
@@ -581,10 +609,10 @@ async function startServer() {
     const { fromStartDate, toStartDate } = req.body;
     const fromDateObj = new Date(fromStartDate);
     const toDateObj = new Date(toStartDate);
-    
+
     const diffTime = toDateObj.getTime() - fromDateObj.getTime();
     const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-    
+
     const schedulesToCopy = db.prepare(`
       SELECT * FROM schedules 
       WHERE date >= ? AND date <= date(?, '+6 days')
@@ -599,7 +627,7 @@ async function startServer() {
         const oldDate = new Date(s.date);
         const newDate = new Date(oldDate.getTime() + diffDays * 24 * 60 * 60 * 1000);
         const newDateStr = newDate.toISOString().split('T')[0];
-        
+
         const existing = checkStmt.get(newDateStr, s.employee_id) as any;
         if (existing) {
           updateStmt.run(s.shift_id, s.task, s.status, s.note || '', existing.id);
@@ -618,7 +646,7 @@ async function startServer() {
   app.get('/api/announcements', (req, res) => {
     const { employee_id, department } = req.query;
     const now = new Date().toISOString();
-    
+
     let announcements;
     if (employee_id) {
       // Get active announcements for a specific employee
@@ -649,12 +677,12 @@ async function startServer() {
   app.post('/api/announcements', (req, res) => {
     const { type, target_type, target_value, message, start_time, end_time, created_by } = req.body;
     const created_at = new Date().toISOString();
-    
+
     db.prepare(`
       INSERT INTO announcements (type, target_type, target_value, message, start_time, end_time, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(type, target_type, target_value, message, start_time, end_time, created_by, created_at);
-    
+
     io.emit('announcements:updated');
     triggerSync();
     res.json({ success: true });
@@ -667,7 +695,7 @@ async function startServer() {
       SET type = ?, target_type = ?, target_value = ?, message = ?, start_time = ?, end_time = ?
       WHERE id = ?
     `).run(type, target_type, target_value, message, start_time, end_time, req.params.id);
-    
+
     io.emit('announcements:updated');
     triggerSync();
     res.json({ success: true });
@@ -723,7 +751,7 @@ async function startServer() {
     const { status } = req.body;
     const id = req.params.id;
     db.prepare('UPDATE leave_requests SET status = ? WHERE id = ?').run(status, id);
-    
+
     if (status === 'Đã duyệt') {
       const reqData = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id) as any;
       if (reqData) {
@@ -738,7 +766,7 @@ async function startServer() {
         io.emit('schedules:updated');
       }
     }
-    
+
     io.emit('leave_requests:updated');
     triggerSync();
     res.json({ success: true });
@@ -840,6 +868,7 @@ async function startServer() {
   app.post('/api/change-password', (req, res) => {
     const { employee_id, new_password } = req.body;
     db.prepare('UPDATE employees SET password = ? WHERE id = ?').run(new_password, employee_id);
+    triggerSync(true);
     res.json({ success: true });
   });
 
