@@ -26,7 +26,6 @@ export interface User {
   role: Role;
 }
 
-
 function TetPetalsOverlay() {
   const petals = useMemo(() => {
     const colors = ['#ef4444', '#fb7185', '#f43f5e', '#facc15', '#fbbf24'];
@@ -90,13 +89,19 @@ export default function App() {
   useEffect(() => {
     fetch('/api/employees')
       .then(res => res.json())
-      .then(data => setEmployees(data))
+      .then(data => {
+        if (Array.isArray(data)) setEmployees(data);
+      })
       .catch(() => {});
 
     const savedUser = localStorage.getItem('user');
     if (savedUser) {
-      setUser(JSON.parse(savedUser));
-      setShowLogin(false);
+      try {
+        setUser(JSON.parse(savedUser));
+        setShowLogin(false);
+      } catch {
+        localStorage.removeItem('user');
+      }
     } else {
       const guest = localStorage.getItem('isGuest');
       if (guest) {
@@ -109,7 +114,7 @@ export default function App() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    
+
     if (!loginCode.trim()) {
       setIsGuest(true);
       setShowLogin(false);
@@ -118,36 +123,39 @@ export default function App() {
     }
 
     try {
-      const res = await fetch('/api/employees');
-      const employees: any[] = await res.json();
-      const foundUser = employees.find(emp => emp.code.trim().toLowerCase() === loginCode.trim().toLowerCase());
-      
-      if (foundUser) {
-        // Admin requires password
-        if (foundUser.role.toLowerCase() === 'admin') {
-          if (!password) {
-            setError('Admin yêu cầu mật khẩu!');
-            return;
-          }
-          if (foundUser.password !== password) {
-            setError('Mật khẩu không chính xác!');
-            return;
-          }
-        }
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: loginCode.trim(),
+          password: password.trim()
+        })
+      });
 
-        // Ensure role matches the expected Title Case for the UI
-        let normalizedRole: Role = 'Nhân viên';
-        const roleLower = foundUser.role.toLowerCase();
-        if (roleLower === 'admin') normalizedRole = 'Admin';
-        else if (roleLower === 'tổ trưởng') normalizedRole = 'Tổ trưởng';
-        
-        const userWithNormalizedRole = { ...foundUser, role: normalizedRole };
-        setUser(userWithNormalizedRole);
-        setShowLogin(false);
-        localStorage.setItem('user', JSON.stringify(userWithNormalizedRole));
-      } else {
-        setError(`Mã nhân viên "${loginCode}" không tồn tại trong hệ thống! Hãy kiểm tra lại cột code trong Google Sheet.`);
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Đăng nhập thất bại!');
+        return;
       }
+
+      let normalizedRole: Role = 'Nhân viên';
+      const roleLower = String(data.role || '').toLowerCase();
+      if (roleLower === 'admin') normalizedRole = 'Admin';
+      else if (roleLower === 'tổ trưởng') normalizedRole = 'Tổ trưởng';
+
+      const userWithNormalizedRole: User = {
+        id: data.id,
+        code: data.code,
+        name: data.name,
+        department: data.department,
+        role: normalizedRole
+      };
+
+      setUser(userWithNormalizedRole);
+      setIsGuest(false);
+      setShowLogin(false);
+      localStorage.removeItem('isGuest');
+      localStorage.setItem('user', JSON.stringify(userWithNormalizedRole));
     } catch (err) {
       setError('Lỗi kết nối máy chủ.');
     }
@@ -158,179 +166,6 @@ export default function App() {
     setIsGuest(false);
     setShowLogin(true);
     setLoginCode('');
-    localStorage.removeItem('user');
-    localStorage.removeItem('isGuest');
-  };
-
-  const currentRole: Role = user ? user.role : 'Nhân viên';
-
-  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex-1 md:flex-none flex flex-col md:flex-row items-center gap-1 md:gap-3 p-2 md:p-3 rounded-xl transition-colors ${
-      isActive
-        ? 'bg-red-600 text-white font-semibold shadow-sm shadow-red-200 border border-transparent'
-        : 'text-slate-700 border border-transparent hover:bg-red-50 hover:text-red-600'
-    }`;
-
-  if (showLogin) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-red-50 via-rose-50 to-amber-50 flex items-center justify-center p-4">
-        <TetPetalsOverlay />
-        <div className="relative overflow-hidden bg-white p-8 pt-10 rounded-2xl shadow-xl w-full max-w-md border border-red-200">
-          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-500 via-amber-400 to-red-600" />
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 bg-gradient-to-br from-red-500 to-red-600 text-yellow-200 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-yellow-200/60 shadow-sm shadow-red-200">
-              <Calendar className="w-8 h-8" />
-            </div>
-            <h1 className="text-2xl font-bold text-red-600">Lịch Làm Việc</h1>
-            <p className="text-amber-700 font-medium mt-2">Xuân Đinh Mùi 2027 • An Khang Thịnh Vượng</p>
-            <p className="text-slate-500 text-sm mt-1">Đăng nhập để xem và quản lý lịch</p>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Mã nhân viên</label>
-              <input 
-                type="text" 
-                value={loginCode}
-                onChange={(e) => setLoginCode(e.target.value)}
-                placeholder="VD: NV001 (Bỏ trống để xem với tư cách Khách)"
-                className="w-full p-3 bg-rose-50/50 border border-red-200 rounded-xl focus:ring-2 focus:ring-red-300 focus:border-red-300 outline-none transition-all"
-              />
-            </div>
-
-            {loginCode.trim().toLowerCase() === 'admin' || employees?.find(e => e.code.toLowerCase() === loginCode.trim().toLowerCase())?.role.toLowerCase() === 'admin' ? (
-              <div className="animate-in fade-in slide-in-from-top-2 duration-200">
-                <label className="block text-sm font-medium text-slate-700 mb-1">Mật khẩu (Chỉ dành cho Admin)</label>
-                <input 
-                  type="password" 
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mật khẩu mặc định: 1234"
-                  className="w-full p-3 bg-rose-50/50 border border-red-200 rounded-xl focus:ring-2 focus:ring-red-300 focus:border-red-300 outline-none transition-all"
-                />
-              </div>
-            ) : null}
-
-            {error && <p className="text-red-500 text-sm mt-2">{error}</p>}
-            
-            <button 
-              type="submit"
-              className="w-full bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white font-bold py-3 rounded-xl transition-colors shadow-md shadow-red-200"
-            >
-              {loginCode.trim() ? 'Đăng nhập' : 'Vào xem (Khách)'}
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <BrowserRouter>
-      <TetPetalsOverlay />
-      <div className="min-h-screen bg-rose-50/30 flex flex-col md:flex-row">
-        {/* Sidebar / Bottom Nav */}
-        <nav className="bg-white border-r border-red-200 w-full md:w-64 flex-shrink-0 flex md:flex-col justify-between md:justify-start fixed bottom-0 md:relative z-50">
-          <div className="p-4 hidden md:block border-b border-red-200 bg-gradient-to-r from-red-600 to-red-500 text-white">
-            <h1 className="text-xl font-bold text-white">🌸 Lịch Làm Việc</h1>
-            <p className="text-sm text-yellow-200 font-medium">Xuân Đinh Mùi 2027</p>
-          </div>
-          
-          <div className="flex md:flex-col w-full p-2 md:p-4 gap-1 md:gap-2">
-            <NavLink to="/" end className={navLinkClass}>
-              <Calendar className="w-5 h-5" />
-              <span className="text-[10px] md:text-sm font-medium">Lịch / Schedule</span>
-            </NavLink>
-            {!isGuest && (
-              <>
-                <NavLink to="/leave" className={navLinkClass}>
-                  <CalendarMinus className="w-5 h-5" />
-                  <span className="text-[10px] md:text-sm font-medium">Xin nghỉ / OFF</span>
-                </NavLink>
-                {(currentRole === 'Admin' || currentRole === 'Tổ trưởng') && (
-                  <NavLink to="/announcements" className={navLinkClass}>
-                    <Info className="w-5 h-5" />
-                    <span className="text-[10px] md:text-sm font-medium">Thông báo</span>
-                  </NavLink>
-                )}
-                {currentRole === 'Admin' && (
-                  <>
-                    <NavLink to="/employees" className={navLinkClass}>
-                      <Users className="w-5 h-5" />
-                      <span className="text-[10px] md:text-sm font-medium">Nhân sự / Staff</span>
-                    </NavLink>
-                    <NavLink to="/settings" className={navLinkClass}>
-                      <SettingsIcon className="w-5 h-5" />
-                      <span className="text-[10px] md:text-sm font-medium">Cài đặt / Settings</span>
-                    </NavLink>
-                  </>
-                )}
-                <NavLink to="/guide" className={navLinkClass}>
-                  <BookOpen className="w-5 h-5" />
-                  <span className="text-[10px] md:text-sm font-medium">HDSD / Guide</span>
-                </NavLink>
-              </>
-            )}
-          </div>
-
-          <div className="hidden md:block mt-auto p-4 border-t border-red-200">
-            <div className="bg-red-50/80 border border-red-200 p-3 rounded-xl mb-3">
-              <div className="flex items-center gap-3 mb-1">
-                <div className="w-8 h-8 bg-red-100 text-red-600 rounded-full flex items-center justify-center">
-                  <UserIcon className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-slate-800">{user ? user.name : 'Khách'}</div>
-                  <div className="text-xs text-slate-500">{user ? `${user.role} - ${user.department}` : 'Chỉ xem'}</div>
-                </div>
-              </div>
-            </div>
-            <button 
-              onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2 text-slate-600 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-colors text-sm font-medium"
-            >
-              <LogOut className="w-4 h-4" />
-              Đăng xuất
-            </button>
-          </div>
-        </nav>
-
-        {/* Mobile Header (Top) */}
-        <div className="md:hidden bg-white border-b border-red-200 p-3 flex justify-between items-center sticky top-0 z-40">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-red-100 text-red-600 rounded-full flex items-center justify-center">
-              <UserIcon className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-800 leading-tight">{user ? user.name : 'Khách'}</div>
-              <div className="text-[10px] text-slate-500">{user ? user.role : 'Chỉ xem'}</div>
-            </div>
-          </div>
-          <button 
-            onClick={handleLogout}
-            className="p-2 text-slate-500 hover:text-red-600 bg-red-50 rounded-lg"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Main Content */}
-        <main className="flex-1 overflow-auto p-4 md:p-8 pb-24 md:pb-8">
-          <Routes>
-            <Route path="/" element={<ScheduleView user={user} />} />
-            {!isGuest && (
-              <>
-                <Route path="/leave" element={<LeaveRequests user={user} />} />
-                <Route path="/announcements" element={<Announcements user={user} />} />
-                <Route path="/employees" element={<EmployeeList role={currentRole} />} />
-                <Route path="/guide" element={<Guide />} />
-                <Route path="/settings" element={<Settings role={currentRole} user={user} />} />
-              </>
-            )}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </main>
-      </div>
-    </BrowserRouter>
-  );
-}
+    setPassword('');
+    setError('');
+    localStorage.remove
