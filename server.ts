@@ -9,14 +9,15 @@ dotenv.config();
 
 const db = new Database('schedule.db');
 
-const GOOGLE_SHEETS_URL = process.env.GOOGLE_SHEETS_URL;
-
 function getGoogleSheetsUrl() {
+  if (process.env.GOOGLE_SHEETS_URL && process.env.GOOGLE_SHEETS_URL.trim()) {
+    return process.env.GOOGLE_SHEETS_URL.trim();
+  }
   try {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('GOOGLE_SHEETS_URL') as { value: string } | undefined;
-    return row ? row.value : process.env.GOOGLE_SHEETS_URL;
+    return row ? row.value.trim() : '';
   } catch (e) {
-    return process.env.GOOGLE_SHEETS_URL;
+    return '';
   }
 }
 
@@ -55,10 +56,7 @@ function triggerSync(immediate = false) {
           console.error('Google Sheets sync error:', result.error);
         }
       } catch (e) {
-        console.error('\n=============================================================');
-        console.error('❌ LỖI ĐỒNG BỘ GOOGLE SHEETS: Phản hồi không phải là JSON hợp lệ.');
-        console.error('Nội dung phản hồi (trích đoạn):', text.substring(0, 200) + '...');
-        console.error('=============================================================\n');
+        console.error('❌ LỖI ĐỒNG BỘ GOOGLE SHEETS: Phản hồi không phải JSON:', text.substring(0, 200));
       }
     } catch (err) {
       console.error('Failed to sync to Google Sheets:', err);
@@ -130,9 +128,7 @@ async function loadFromGoogleSheets() {
     try {
       data = JSON.parse(text);
     } catch (parseError) {
-      console.error('\n=============================================================');
       console.error('❌ LỖI KẾT NỐI GOOGLE SHEETS: URL trả về HTML thay vì JSON.');
-      console.error('=============================================================\n');
       return;
     }
 
@@ -163,15 +159,16 @@ async function loadFromGoogleSheets() {
           const insertEmp = db.prepare('INSERT INTO employees (id, code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
           let hasAdmin = false;
           data.employees.forEach((e: any) => {
-            let role = e.role || 'Nhân viên';
-            if (role.toLowerCase() === 'admin') {
+            let role = String(e.role || 'Nhân viên').trim();
+            if (role.toLowerCase() === 'admin' || String(e.code || '').trim().toUpperCase() === 'ADMIN') {
               role = 'Admin';
               hasAdmin = true;
             }
             else if (role.toLowerCase() === 'tổ trưởng') role = 'Tổ trưởng';
             else if (role.toLowerCase() === 'nhân viên') role = 'Nhân viên';
 
-            let password = e.password || '';
+            const rawPass = e.password ?? e.pass ?? e.mat_khau ?? '';
+            let password = String(rawPass).trim().replace(/^'+/, '');
             if (role === 'Admin' && !password) {
               password = '1234';
             }
@@ -332,44 +329,22 @@ db.exec(`
   );
 `);
 
-try {
-  db.exec('ALTER TABLE employees ADD COLUMN password TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE employees ADD COLUMN start_date TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE employees ADD COLUMN end_date TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE employees ADD COLUMN is_hidden INTEGER DEFAULT 0');
-} catch (e) {}
+try { db.exec('ALTER TABLE employees ADD COLUMN password TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE employees ADD COLUMN start_date TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE employees ADD COLUMN end_date TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE employees ADD COLUMN is_hidden INTEGER DEFAULT 0'); } catch (e) {}
 
 try {
   db.exec("UPDATE employees SET is_hidden = 0 WHERE role = 'Admin' OR department LIKE '%Quản%' OR department LIKE '%Admin%' OR department LIKE '%QL%' OR department LIKE '%Giám đốc%'");
 } catch (e) {}
 
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN start_time TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN end_time TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN type TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN target_type TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN target_value TEXT');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN created_by INTEGER');
-} catch (e) {}
-try {
-  db.exec('ALTER TABLE announcements ADD COLUMN created_at TEXT');
-} catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN start_time TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN end_time TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN type TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN target_type TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN target_value TEXT'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN created_by INTEGER'); } catch (e) {}
+try { db.exec('ALTER TABLE announcements ADD COLUMN created_at TEXT'); } catch (e) {}
 
 db.prepare("UPDATE employees SET password = ? WHERE role = 'Admin' AND (password IS NULL OR password = '')").run('1234');
 
@@ -381,9 +356,7 @@ if (taskCount.count === 0) {
   insertTask.run('Bán hàng', 'Vệ sinh', '#2dd4bf', '#064e3b');
 }
 
-try {
-  db.exec('ALTER TABLE schedules ADD COLUMN note TEXT');
-} catch (e) {}
+try { db.exec('ALTER TABLE schedules ADD COLUMN note TEXT'); } catch (e) {}
 
 try {
   const offShift = db.prepare('SELECT id FROM shifts WHERE name = ?').get('OFF');
@@ -427,23 +400,43 @@ async function startServer() {
 
   app.use(express.json());
 
-  app.post('/api/login', (req, res) => {
+  app.post('/api/login', async (req, res) => {
     const { code, password } = req.body || {};
     const normalizedCode = String(code || '').trim();
-    const employee = db.prepare('SELECT * FROM employees WHERE LOWER(TRIM(code)) = LOWER(?)').get(normalizedCode) as any;
+    const cleanInputPass = String(password || '').trim();
+
+    let employee = db.prepare('SELECT * FROM employees WHERE LOWER(TRIM(code)) = LOWER(?)').get(normalizedCode) as any;
+
+    if (!employee) {
+      await loadFromGoogleSheets();
+      employee = db.prepare('SELECT * FROM employees WHERE LOWER(TRIM(code)) = LOWER(?)').get(normalizedCode) as any;
+    }
 
     if (!employee) {
       return res.status(404).json({ error: `Mã nhân viên "${normalizedCode}" không tồn tại trong hệ thống!` });
     }
 
     const rawRole = String(employee.role || '').trim().toLowerCase();
-    const role = rawRole === 'admin' ? 'Admin' : rawRole === 'tổ trưởng' ? 'Tổ trưởng' : 'Nhân viên';
+    const role = (rawRole === 'admin' || normalizedCode.toUpperCase() === 'ADMIN')
+      ? 'Admin'
+      : rawRole === 'tổ trưởng'
+      ? 'Tổ trưởng'
+      : 'Nhân viên';
 
     if (role === 'Admin') {
-      if (!password) {
+      if (!cleanInputPass) {
         return res.status(401).json({ error: 'Admin yêu cầu mật khẩu!' });
       }
-      if (String(password) !== String(employee.password || '')) {
+      let dbPass = String(employee.password || '').trim().replace(/^'+/, '');
+      if (cleanInputPass !== dbPass) {
+        await loadFromGoogleSheets();
+        const refreshed = db.prepare('SELECT * FROM employees WHERE LOWER(TRIM(code)) = LOWER(?)').get(normalizedCode) as any;
+        if (refreshed) {
+          employee = refreshed;
+          dbPass = String(refreshed.password || '').trim().replace(/^'+/, '');
+        }
+      }
+      if (cleanInputPass !== dbPass) {
         return res.status(401).json({ error: 'Mật khẩu không chính xác!' });
       }
     }
