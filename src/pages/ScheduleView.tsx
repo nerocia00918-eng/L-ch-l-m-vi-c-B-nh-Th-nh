@@ -98,7 +98,15 @@ interface Announcement {
   created_by: number;
   creator_name: string;
   viewed_at?: string;
+  department?: string;
 }
+
+
+const isEmployeeActiveInWeek = (emp: Employee, weekStartStr: string, weekEndStr: string) => {
+  if (emp.start_date && emp.start_date > weekEndStr) return false;
+  if (emp.end_date && emp.end_date < weekStartStr) return false;
+  return true;
+};
 
 export default function ScheduleView({ user }: { user: User | null }) {
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -133,6 +141,8 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
   const weekStart = startOfWeek(currentDate, { weekStartsOn: 1 }); // Monday
   const weekDays = Array.from({ length: 7 }).map((_, i) => addDays(weekStart, i));
+  const weekStartStr = format(weekDays[0], 'yyyy-MM-dd');
+  const weekEndStr = format(weekDays[6], 'yyyy-MM-dd');
   const currentMonthStr = format(weekStart, 'yyyy-MM');
   const isMonthLocked = lockedMonths.includes(currentMonthStr);
 
@@ -190,6 +200,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
         const isManagement = e.role === 'Admin' || normalizeDept(e.department) === 'quản lý';
         const isHidden = !isManagement && (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true);
         if (!showHidden && isHidden) return false;
+        if (!showHidden && !isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)) return false;
 
         const cleanSearch = search.trim().toLowerCase();
         const matchName = !cleanSearch || 
@@ -218,20 +229,19 @@ export default function ScheduleView({ user }: { user: User | null }) {
         
         return a.name.localeCompare(b.name);
       });
-  }, [employees, search, deptFilter, viewMode, user, showHidden]);
+  }, [employees, search, deptFilter, viewMode, user, showHidden, weekStartStr, weekEndStr]);
 
   const hiddenInCurrentView = useMemo(() => {
     return employees.filter(e => {
       const isManagement = e.role === 'Admin' || normalizeDept(e.department) === 'quản lý';
-      if (isManagement) return false;
-      const isHidden = e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true;
-      if (!isHidden) return false;
+      const isHidden = !isManagement && (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true);
+      if (!isHidden && isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)) return false;
       if (viewMode === 'me' && user) return e.id === user.id;
       if (viewMode === 'dept' && user) return normalizeDept(e.department) === normalizeDept(user.department);
       if (deptFilter !== 'All') return normalizeDept(e.department) === normalizeDept(deptFilter);
       return true;
     });
-  }, [employees, viewMode, user, deptFilter]);
+  }, [employees, viewMode, user, deptFilter, weekStartStr, weekEndStr]);
 
   const handleUnhideDept = async (targetDept?: string) => {
     try {
@@ -317,7 +327,11 @@ export default function ScheduleView({ user }: { user: User | null }) {
   const autoScheduleSales = async () => {
     if (isMonthLocked) return alert('Tháng này đã khóa lịch!');
     
-    const salesEmps = employees.filter(e => e.department === 'Bán hàng');
+    const salesEmps = employees.filter(e =>
+      normalizeDept(e.department) === 'bán hàng' &&
+      !(e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true) &&
+      isEmployeeActiveInWeek(e, weekStartStr, weekEndStr)
+    );
     if (salesEmps.length < 5) {
       alert('Cần ít nhất 5 nhân viên Bán hàng để xếp lịch tự động!');
       return;
@@ -625,9 +639,13 @@ export default function ScheduleView({ user }: { user: User | null }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        week_start: format(weekStart, 'yyyy-MM-dd'),
-        department: dept,
-        message
+        type: role === 'Admin' ? 'Highlight 1' : 'Highlight 2',
+        target_type: dept === 'All' ? 'All' : 'Department',
+        target_value: dept,
+        message,
+        start_time: new Date().toISOString(),
+        end_time: addDays(weekDays[6], 1).toISOString(),
+        created_by: user?.id
       })
     });
   };
@@ -646,6 +664,15 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-20 md:pb-8">
+      {/* Tết Banner */}
+      <div
+        className="rounded-2xl border-2 border-[#f59e0b] shadow-sm px-5 py-4 text-center"
+        style={{ background: 'linear-gradient(135deg, #991b1b, #b91c1c)' }}
+      >
+        <div className="text-amber-200 text-lg leading-none">🌸 🌼 🌸</div>
+        <div className="mt-1 text-white font-black tracking-widest text-base sm:text-xl">LỊCH LÀM VIỆC • XUÂN ĐINH MÙI 2027</div>
+        <div className="mt-1 text-amber-100 text-xs sm:text-sm">Chúc mừng năm mới — An khang, thịnh vượng, vạn sự như ý</div>
+      </div>
       {/* Announcement Popup */}
       {activeAnnouncements.length > 0 && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md flex items-center justify-center z-[200] p-4">
@@ -691,7 +718,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
       )}
 
       {/* Header Controls */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-4 rounded-2xl shadow-sm border border-amber-200/80">
         <div className="flex flex-wrap items-center gap-4 w-full xl:w-auto">
           <div className="flex bg-slate-100 p-1 rounded-xl">
             <button 
@@ -861,10 +888,10 @@ export default function ScheduleView({ user }: { user: User | null }) {
             {announcements.map(ann => (
               <div key={ann.id} className="bg-white p-3 rounded-xl border border-amber-100 text-sm text-slate-700 flex justify-between items-start">
                 <div>
-                  <span className="font-bold text-amber-700 mr-2">[{ann.department === 'All' ? 'Toàn thể' : ann.department}]</span>
+                  <span className="font-bold text-amber-700 mr-2">[{ann.target_type === 'All' ? 'Toàn thể' : (ann.target_value || ann.department)}]</span>
                   {ann.message}
                 </div>
-                {(role === 'Admin' || (role === 'Tổ trưởng' && user?.department === ann.department)) && (
+                {(role === 'Admin' || (role === 'Tổ trưởng' && user?.department === (ann.target_value || ann.department))) && (
                   <button 
                     onClick={() => deleteAnnouncement(ann.id)}
                     className="text-red-500 hover:text-red-700 p-1"
@@ -879,23 +906,28 @@ export default function ScheduleView({ user }: { user: User | null }) {
       )}
 
       {/* Desktop Table View (Hidden on mobile) */}
-      <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" ref={scheduleRef}>
+      <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-amber-200/80 overflow-hidden" ref={scheduleRef}>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
               <tr>
-                <th className="bg-slate-50 p-4 border-b border-r border-slate-200 text-left w-64 sticky left-0 z-20">
+                <th className="bg-gradient-to-r from-red-50 via-amber-50 to-red-50 p-4 border-b border-r border-amber-200/80 text-left w-64 sticky left-0 z-20">
                   <span className="text-sm font-semibold text-slate-600 uppercase tracking-wider">Nhân viên / Staff</span>
                 </th>
                 {weekDays.map(day => (
                   <th key={day.toISOString()} className={clsx(
-                    "bg-slate-50 p-3 border-b border-slate-200 text-center min-w-[120px]",
-                    isSameDay(day, new Date()) && "bg-indigo-50/50"
+                    "p-3 border-b border-amber-200/80 text-center min-w-[120px]",
+                    isSameDay(day, new Date())
+                      ? "bg-amber-50/70 shadow-[inset_0_0_0_2px_#f59e0b]"
+                      : "bg-gradient-to-r from-red-50 via-amber-50 to-red-50"
                   )}>
-                    <div className="text-xs font-medium text-slate-500 uppercase">{format(day, 'EEEE', { locale: vi })}</div>
+                    <div className={clsx(
+                      "text-xs font-medium uppercase",
+                      isSameDay(day, new Date()) ? "text-red-700" : "text-slate-500"
+                    )}>{format(day, 'EEEE', { locale: vi })}</div>
                     <div className={clsx(
                       "text-sm font-bold mt-1",
-                      isSameDay(day, new Date()) ? "text-indigo-600" : "text-slate-800"
+                      isSameDay(day, new Date()) ? "text-red-700" : "text-slate-800"
                     )}>{format(day, 'dd/MM')}</div>
                   </th>
                 ))}
@@ -954,8 +986,8 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
                   return (
                     <React.Fragment key={normDept}>
-                      <tr className="bg-slate-100/80 border-y border-slate-200">
-                        <td colSpan={8} className="p-3 font-bold text-slate-700 uppercase tracking-wider text-sm sticky left-0 z-20 bg-slate-100/80">
+                      <tr className="bg-gradient-to-r from-red-50 via-amber-50 to-red-50 border-y border-amber-200/80">
+                        <td colSpan={8} className="p-3 font-bold text-red-800 uppercase tracking-wider text-sm sticky left-0 z-20 bg-gradient-to-r from-red-50 via-amber-50 to-red-50">
                           Bộ phận: {displayDeptName}
                         </td>
                       </tr>
@@ -967,9 +999,11 @@ export default function ScheduleView({ user }: { user: User | null }) {
                               {Boolean(emp.is_hidden) && (
                                 <span className="text-[10px] px-1.5 py-0.5 bg-amber-50 text-amber-700 rounded border border-amber-200 font-normal">Đã ẩn</span>
                               )}
-                              {emp.end_date && new Date().toISOString().split('T')[0] > emp.end_date && (
+                              {emp.end_date && emp.end_date >= weekStartStr && emp.end_date <= weekEndStr ? (
+                                <span className="text-[10px] px-1.5 py-0.5 bg-red-50 text-red-600 rounded border border-red-200 font-normal">Nghỉ từ {format(parseISO(emp.end_date), 'dd/MM')}</span>
+                              ) : showHidden && emp.end_date && emp.end_date < weekStartStr ? (
                                 <span className="text-[10px] px-1.5 py-0.5 bg-red-50 text-red-600 rounded border border-red-200 font-normal">Đã nghỉ</span>
-                              )}
+                              ) : null}
                             </div>
                             <div className="text-xs text-slate-500 mt-1 flex items-center gap-2">
                               <span className="font-mono">{emp.code}</span>
@@ -1094,18 +1128,21 @@ export default function ScheduleView({ user }: { user: User | null }) {
             const isToday = isSameDay(day, new Date());
             
             return (
-              <div key={dateStr} className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div key={dateStr} className={clsx(
+                "bg-white rounded-2xl shadow-sm border overflow-hidden",
+                isToday ? "border-[#f59e0b] shadow-[0_0_0_1px_#f59e0b]" : "border-amber-200/80"
+              )}>
                 <div className={clsx(
-                  "p-3 border-b border-slate-100 flex items-center justify-between",
-                  isToday ? "bg-indigo-50" : "bg-slate-50"
+                  "p-3 border-b border-amber-200/80 flex items-center justify-between",
+                  isToday ? "bg-amber-50/70" : "bg-gradient-to-r from-red-50 via-amber-50 to-red-50"
                 )}>
                   <div className="flex items-center gap-2">
-                    <CalendarIcon className={clsx("w-4 h-4", isToday ? "text-indigo-600" : "text-slate-500")} />
-                    <span className={clsx("font-bold text-sm", isToday ? "text-indigo-700" : "text-slate-700")}>
+                    <CalendarIcon className={clsx("w-4 h-4", isToday ? "text-red-700" : "text-slate-500")} />
+                    <span className={clsx("font-bold text-sm", isToday ? "text-red-700" : "text-slate-700")}>
                       {format(day, 'EEEE, dd/MM', { locale: vi })}
                     </span>
                   </div>
-                  {isToday && <span className="text-[10px] font-bold bg-indigo-600 text-white px-2 py-0.5 rounded-full">Hôm nay</span>}
+                  {isToday && <span className="text-[10px] font-bold bg-red-700 text-amber-100 border border-[#f59e0b] px-2 py-0.5 rounded-full">Hôm nay</span>}
                 </div>
                 
                 <div className="divide-y divide-slate-100">
@@ -1121,7 +1158,6 @@ export default function ScheduleView({ user }: { user: User | null }) {
                         </div>
                       {deptEmps.map(emp => {
                         const sched = getSchedule(emp.id, dateStr);
-                        const isResigned = emp.end_date && new Date().toISOString().split('T')[0] > emp.end_date;
                         const taskObj = tasks.find(t => t.name === sched?.task && (normalizeDept(t.department) === normalizeDept(emp.department) || t.department === 'All'));
                         const taskColor = taskObj?.color;
                         const taskTextColor = taskObj?.text_color;
@@ -1142,9 +1178,11 @@ export default function ScheduleView({ user }: { user: User | null }) {
                                 {Boolean(emp.is_hidden) && (
                                   <span className="text-[10px] px-1.5 py-0.2 bg-amber-50 text-amber-700 rounded border border-amber-200 font-normal">Đã ẩn</span>
                                 )}
-                                {isResigned && (
+                                {emp.end_date && emp.end_date >= weekStartStr && emp.end_date <= weekEndStr ? (
+                                  <span className="text-[10px] px-1.5 py-0.2 bg-red-50 text-red-600 rounded border border-red-200 font-normal">Nghỉ từ {format(parseISO(emp.end_date), 'dd/MM')}</span>
+                                ) : showHidden && emp.end_date && emp.end_date < weekStartStr ? (
                                   <span className="text-[10px] px-1.5 py-0.2 bg-red-50 text-red-600 rounded border border-red-200 font-normal">Đã nghỉ</span>
-                                )}
+                                ) : null}
                               </div>
                               <div className="text-xs text-slate-500 mt-0.5">{emp.code}</div>
                             </div>
