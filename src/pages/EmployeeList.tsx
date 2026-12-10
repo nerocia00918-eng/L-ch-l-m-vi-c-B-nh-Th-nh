@@ -19,6 +19,44 @@ interface Employee {
 const DEPARTMENTS = ['Quản lý', 'Bán hàng', 'Thu ngân', 'Kỹ thuật', 'Giao vận', 'Kho'];
 const ROLES = ['Admin', 'Tổ trưởng', 'Nhân viên'];
 
+function calcDuration(fromDateStr: string, toDateStr: string): string {
+  const parseDate = (dateStr: string) => {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    if (!year || !month || !day) return null;
+    return new Date(year, month - 1, day);
+  };
+
+  const fromDate = parseDate(fromDateStr);
+  const toDate = parseDate(toDateStr);
+  if (!fromDate || !toDate || fromDate > toDate) return '0 ngày';
+
+  const addMonths = (date: Date, monthsToAdd: number) => {
+    const result = new Date(date.getFullYear(), date.getMonth() + monthsToAdd, 1);
+    const lastDayOfMonth = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+    result.setDate(Math.min(date.getDate(), lastDayOfMonth));
+    return result;
+  };
+
+  let years = 0;
+  while (addMonths(fromDate, (years + 1) * 12) <= toDate) {
+    years += 1;
+  }
+
+  let months = 0;
+  while (months < 11 && addMonths(fromDate, years * 12 + months + 1) <= toDate) {
+    months += 1;
+  }
+
+  const cursor = addMonths(fromDate, years * 12 + months);
+  const days = Math.round((toDate.getTime() - cursor.getTime()) / (1000 * 60 * 60 * 24));
+
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} năm`);
+  if (months > 0) parts.push(`${months} tháng`);
+  if (days > 0 || parts.length === 0) parts.push(`${days} ngày`);
+  return parts.join(' ');
+}
+
 export default function EmployeeList({ role }: { role: Role }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [search, setSearch] = useState('');
@@ -36,6 +74,7 @@ export default function EmployeeList({ role }: { role: Role }) {
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: number, name: string } | null>(null);
   const [filterTab, setFilterTab] = useState<'all' | 'visible' | 'hidden'>('all');
   const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [archiveTab, setArchiveTab] = useState<'resigned' | 'working'>('resigned');
 
   const fetchEmployees = async () => {
     const res = await fetch('/api/employees');
@@ -145,13 +184,13 @@ export default function EmployeeList({ role }: { role: Role }) {
     e.preventDefault();
     const url = editingId ? `/api/employees/${editingId}` : '/api/employees';
     const method = editingId ? 'PUT' : 'POST';
-    
+
     const res = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(formData)
     });
-    
+
     if (res.ok) {
       setShowForm(false);
     } else {
@@ -181,13 +220,24 @@ export default function EmployeeList({ role }: { role: Role }) {
       const deptA = DEPARTMENTS.findIndex(d => normalizeDept(d) === normalizeDept(a.department));
       const deptB = DEPARTMENTS.findIndex(d => normalizeDept(d) === normalizeDept(b.department));
       if (deptA !== deptB) return (deptA === -1 ? 99 : deptA) - (deptB === -1 ? 99 : deptB);
-      
+
       const roleA = ROLES.indexOf(a.role);
       const roleB = ROLES.indexOf(b.role);
       if (roleA !== roleB) return (roleA === -1 ? 99 : roleA) - (roleB === -1 ? 99 : roleB);
-      
+
       return a.name.localeCompare(b.name);
     });
+
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const resignedEmployees = employees
+    .filter(emp => emp.end_date && emp.end_date <= todayStr)
+    .sort((a, b) => (b.end_date || '').localeCompare(a.end_date || ''));
+  const workingEmployees = employees
+    .filter(emp => !(emp.end_date && emp.end_date <= todayStr) && emp.start_date)
+    .sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''));
+  const workingWithoutStartDate = employees
+    .filter(emp => !(emp.end_date && emp.end_date <= todayStr) && !emp.start_date);
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -196,16 +246,16 @@ export default function EmployeeList({ role }: { role: Role }) {
           <h2 className="text-2xl font-bold text-slate-800">Nhân sự / Staff</h2>
           <p className="text-slate-500">Quản lý danh sách nhân viên & ẩn/hiện trên lịch</p>
         </div>
-        
+
         <div className="flex items-center gap-2 flex-wrap">
           <button 
             onClick={() => setShowArchiveModal(true)}
             className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl transition-colors text-sm font-medium cursor-pointer shadow-sm"
           >
-            <Calendar className="w-4 h-4 text-slate-600" />
-            <span>Kho lưu trữ ngày (...)</span>
+            <Archive className="w-4 h-4 text-slate-600" />
+            <span>Kho lưu trữ ngày</span>
           </button>
-          
+
           {role === 'Admin' && hiddenCount > 0 && (
             <button 
               onClick={handleUnhideAll}
@@ -241,7 +291,7 @@ export default function EmployeeList({ role }: { role: Role }) {
               className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-sm"
             />
           </div>
-          
+
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium self-start md:self-auto">
             <button
               onClick={() => setFilterTab('all')}
@@ -405,7 +455,7 @@ export default function EmployeeList({ role }: { role: Role }) {
                   </div>
                 )}
               </div>
-              
+
               <div className="flex flex-wrap gap-2 text-xs mb-3">
                 <span className="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg font-medium border border-indigo-100">{emp.department}</span>
                 <span className="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">{emp.role}</span>
@@ -423,7 +473,7 @@ export default function EmployeeList({ role }: { role: Role }) {
                     {status.label}
                   </span>
                 </div>
-                
+
                 <div className="flex justify-end pt-1">
                   {emp.role === 'Admin' || normalizeDept(emp.department) === 'quản lý' ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -549,17 +599,28 @@ export default function EmployeeList({ role }: { role: Role }) {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Ngày nghỉ việc</label>
-                    <input 
-                      type="date" 
-                      value={formData.end_date} 
-                      onChange={e => setFormData({...formData, end_date: e.target.value})} 
-                      className="w-full p-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" 
-                    />
+                    <div className="flex items-center gap-2">
+                      <input 
+                        type="date" 
+                        value={formData.end_date} 
+                        onChange={e => setFormData({...formData, end_date: e.target.value})} 
+                        className="flex-1 min-w-0 p-2 bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" 
+                      />
+                      {formData.end_date && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData({...formData, end_date: ''})}
+                          className="shrink-0 px-2.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg transition-colors cursor-pointer text-xs font-medium"
+                        >
+                          Xóa ngày nghỉ
+                        </button>
+                      )}
+                    </div>
                     <span className="text-[11px] text-slate-400 mt-0.5 block">Để trống nếu đang làm việc</span>
                   </div>
                 </div>
               </div>
-              
+
               <div className="pt-4 flex justify-end gap-3 border-t border-slate-100">
                 <button 
                   type="button" 
@@ -576,6 +637,141 @@ export default function EmployeeList({ role }: { role: Role }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Modal */}
+      {showArchiveModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden animate-in fade-in zoom-in duration-200 flex flex-col">
+            <div className="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                  <Archive className="w-5 h-5 text-indigo-600" />
+                  <span>Kho lưu trữ ngày</span>
+                </h3>
+                <p className="text-sm text-slate-500 mt-1">Thống kê thời gian công tác tính đến {formatDate(todayStr)}</p>
+              </div>
+              <button
+                onClick={() => setShowArchiveModal(false)}
+                className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                title="Đóng"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-6 pt-4">
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-sm font-medium">
+                <button
+                  onClick={() => setArchiveTab('resigned')}
+                  className={clsx(
+                    "flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg transition-all cursor-pointer",
+                    archiveTab === 'resigned' ? "bg-white text-red-700 shadow-sm font-bold" : "text-slate-600 hover:text-slate-800"
+                  )}
+                >
+                  <UserX className="w-4 h-4" />
+                  <span>Đã nghỉ việc ({resignedEmployees.length})</span>
+                </button>
+                <button
+                  onClick={() => setArchiveTab('working')}
+                  className={clsx(
+                    "flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg transition-all cursor-pointer",
+                    archiveTab === 'working' ? "bg-white text-emerald-700 shadow-sm font-bold" : "text-slate-600 hover:text-slate-800"
+                  )}
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>Đang làm việc ({workingEmployees.length + workingWithoutStartDate.length})</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 overflow-y-auto">
+              {archiveTab === 'resigned' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider">
+                        <th className="p-3 font-semibold border-b border-slate-200">Mã NV</th>
+                        <th className="p-3 font-semibold border-b border-slate-200">Họ tên</th>
+                        <th className="p-3 font-semibold border-b border-slate-200">Bộ phận</th>
+                        <th className="p-3 font-semibold border-b border-slate-200">Ngày nghỉ việc</th>
+                        <th className="p-3 font-semibold border-b border-slate-200">Thời gian đã nghỉ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {resignedEmployees.map(emp => (
+                        <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="p-3 font-mono font-semibold text-slate-700">{emp.code}</td>
+                          <td className="p-3 font-medium text-slate-800">{emp.name}</td>
+                          <td className="p-3 text-slate-600">{emp.department}</td>
+                          <td className="p-3 text-red-600 font-medium">{formatDate(emp.end_date)}</td>
+                          <td className="p-3 text-slate-700">{calcDuration(emp.end_date || '', todayStr)}</td>
+                        </tr>
+                      ))}
+                      {resignedEmployees.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-slate-500">
+                            Chưa có nhân viên nào đã nghỉ việc.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider">
+                          <th className="p-3 font-semibold border-b border-slate-200">Mã NV</th>
+                          <th className="p-3 font-semibold border-b border-slate-200">Họ tên</th>
+                          <th className="p-3 font-semibold border-b border-slate-200">Bộ phận</th>
+                          <th className="p-3 font-semibold border-b border-slate-200">Ngày vào làm</th>
+                          <th className="p-3 font-semibold border-b border-slate-200">Thâm niên làm việc</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-sm">
+                        {workingEmployees.map(emp => (
+                          <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="p-3 font-mono font-semibold text-slate-700">{emp.code}</td>
+                            <td className="p-3 font-medium text-slate-800">{emp.name}</td>
+                            <td className="p-3 text-slate-600">{emp.department}</td>
+                            <td className="p-3 text-slate-700">{formatDate(emp.start_date)}</td>
+                            <td className="p-3 text-emerald-700 font-medium">{calcDuration(emp.start_date || '', todayStr)}</td>
+                          </tr>
+                        ))}
+                        {workingEmployees.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="p-8 text-center text-slate-500">
+                              Chưa có nhân viên đang làm việc nào có ngày vào làm.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {workingWithoutStartDate.length > 0 && (
+                    <div className="mt-6">
+                      <h4 className="text-sm font-bold text-slate-700 mb-2">Chưa cập nhật ngày vào làm</h4>
+                      <div className="space-y-2">
+                        {workingWithoutStartDate.map(emp => (
+                          <div key={emp.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                            <span className="font-mono font-semibold text-slate-700">{emp.code}</span>
+                            <span className="font-medium text-slate-800">{emp.name}</span>
+                            <span className="text-slate-500">{emp.department}</span>
+                            <span className="text-slate-400 italic">Chưa cập nhật ngày vào làm</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
