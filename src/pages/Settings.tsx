@@ -28,7 +28,7 @@ function doPost(e) {
     var params = JSON.parse(e.postData.contents);
     if (params.action === 'sync_all') {
       var data = params.data;
-      
+
       updateSheet('Nhan_Vien', data.employees, ['id', 'code', 'name', 'department', 'role', 'phone', 'password', 'start_date', 'end_date', 'is_hidden']);
       updateSheet('DanhMuc_Ca', data.shifts, ['id', 'name', 'start_time', 'end_time', 'color', 'text_color']);
       updateSheet('Lich_Lam_Viec', data.schedules, ['id', 'date', 'employee_id', 'shift_id', 'task', 'status', 'note']);
@@ -37,7 +37,7 @@ function doPost(e) {
       updateSheet('Xac_Nhan_Thong_Bao', data.announcementViews, ['announcement_id', 'employee_id', 'viewed_at']);
       updateSheet('Don_Xin_Nghi', data.leaveRequests, ['id', 'employee_id', 'date', 'shift_id', 'reason', 'status', 'created_at']);
       updateSheet('DanhMuc_NhiemVu', data.tasks, ['id', 'department', 'name', 'color', 'text_color']);
-      
+
       return ContentService.createTextOutput(JSON.stringify({ success: true }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -54,13 +54,17 @@ function updateSheet(sheetName, items, columns) {
   if (!sheet) {
     sheet = ss.insertSheet(sheetName);
   }
-  
+
+  if ((sheetName === 'Nhan_Vien' || sheetName === 'Lich_Lam_Viec' || sheetName === 'DanhMuc_Ca') && (!items || items.length === 0)) {
+    return; // Tránh xóa trắng dữ liệu chính nếu payload bị rỗng do lỗi mạng
+  }
+
   sheet.clear();
-  
+
   if (columns.length > 0) {
     sheet.appendRow(columns);
   }
-  
+
   if (items && items.length > 0) {
     var rows = items.map(function(item) {
       return columns.map(function(col) {
@@ -87,7 +91,7 @@ function doGet(e) {
     leaveRequests: getSheetData(ss, 'Don_Xin_Nghi', ['id', 'employee_id', 'date', 'shift_id', 'reason', 'status', 'created_at']),
     tasks: getSheetData(ss, 'DanhMuc_NhiemVu', ['id', 'department', 'name', 'color', 'text_color'])
   };
-  
+
   return ContentService.createTextOutput(JSON.stringify(data))
     .setMimeType(ContentService.MimeType.JSON);
 }
@@ -95,7 +99,7 @@ function doGet(e) {
 function findColumnIndex(headers, colKey) {
   var cleanColKey = colKey.toLowerCase().replace(/[\\s_-]+/g, '');
   var aliases = [colKey, cleanColKey];
-  
+
   if (colKey === 'start_date') {
     aliases = ['start_date', 'startdate', 'ngay_vao_lam', 'ngayvaolam', 'ngày vào làm', 'ngàyvàolàm', 'ngayvao', 'ngàyvào', 'start'];
   } else if (colKey === 'end_date') {
@@ -115,7 +119,7 @@ function findColumnIndex(headers, colKey) {
   } else if (colKey === 'shift_id') {
     aliases = ['shift_id', 'shiftid', 'caid', 'idca'];
   }
-  
+
   var normalizedHeaders = headers.map(function(h) { 
     return (h || '').toString().toLowerCase().trim().replace(/[\\s_-]+/g, ''); 
   });
@@ -131,13 +135,13 @@ function findColumnIndex(headers, colKey) {
 function getSheetData(ss, sheetName, columns) {
   var sheet = getSheetByNameCaseInsensitive(ss, sheetName);
   if (!sheet) return [];
-  
+
   var data = sheet.getDataRange().getValues();
   if (data.length <= 1) return [];
-  
+
   var rawHeaders = data[0];
   var result = [];
-  
+
   for (var i = 1; i < data.length; i++) {
     var row = data[i];
     var obj = {};
@@ -177,7 +181,7 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
-  
+
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passStatus, setPassStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
@@ -209,7 +213,7 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: 'GOOGLE_SHEETS_URL', value: url.trim() })
       });
-      
+
       if (res.ok) {
         setStatus('success');
         setTimeout(() => setStatus('idle'), 3000);
@@ -324,7 +328,7 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
       <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
         <h2 className="text-xl font-bold text-slate-800 mb-2">Đổi mật khẩu Admin</h2>
         <p className="text-sm text-slate-500 mb-6">Thay đổi mật khẩu đăng nhập cho tài khoản Admin hiện tại.</p>
-        
+
         <div className="space-y-4 max-w-md">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Mật khẩu mới</label>
@@ -344,9 +348,9 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
               className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
             />
           </div>
-          
+
           {passError && <p className="text-red-500 text-sm">{passError}</p>}
-          
+
           <div className="flex items-center justify-between pt-2">
             <div className="flex items-center gap-2">
               {passStatus === 'success' && <span className="text-green-600 flex items-center gap-1 text-sm font-medium"><CheckCircle2 className="w-4 h-4" /> Đã đổi thành công!</span>}
@@ -381,10 +385,13 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
         <div className="text-xs text-slate-600 bg-white p-4 rounded-xl border border-slate-200 space-y-2">
           <div className="font-semibold text-slate-800">Các cột của trang tính "Nhan_Vien":</div>
           <div className="font-mono text-slate-700 bg-slate-50 p-2 rounded border border-slate-200 overflow-x-auto text-[11px]">
-            id | code | name | department | role | phone | password | start_date | end_date
+            id | code | name | department | role | phone | password | start_date | end_date | is_hidden
           </div>
           <p className="text-slate-500">
             * Ứng dụng tự động nhận diện cột kể cả khi bạn đặt tên là <code>start_date</code>, <code>ngay_vao_lam</code> hay <code>ngày vào làm</code>, <code>end_date</code> hay <code>ngày nghỉ việc</code>.
+          </p>
+          <p className="text-slate-500">
+            Sau khi cập nhật mã Apps Script mới lên Google Sheets, cần <strong>Deploy -&gt; New version</strong> để áp dụng.
           </p>
         </div>
 
