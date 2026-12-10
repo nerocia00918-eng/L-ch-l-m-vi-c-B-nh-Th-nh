@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Save, AlertCircle, CheckCircle2, RefreshCw, Copy, Check, Code } from 'lucide-react';
 import { Role } from '../App';
 import clsx from 'clsx';
@@ -56,7 +57,7 @@ function updateSheet(sheetName, items, columns) {
   }
 
   if ((sheetName === 'Nhan_Vien' || sheetName === 'Lich_Lam_Viec' || sheetName === 'DanhMuc_Ca') && (!items || items.length === 0)) {
-    return; // Tránh xóa trắng dữ liệu chính nếu payload bị rỗng do lỗi mạng
+    return;
   }
 
   sheet.clear();
@@ -177,7 +178,7 @@ function getSheetData(ss, sheetName, columns) {
   return result;
 }`;
 
-export default function Settings({ role, user }: { role: Role, user: any }) {
+export default function Settings({ role, user }: { role: Role; user: any }) {
   const [url, setUrl] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
@@ -191,13 +192,18 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
   const [showCode, setShowCode] = useState(false);
 
   useEffect(() => {
+    if (role !== 'Admin') return;
     fetch('/api/settings')
       .then(res => res.json())
       .then(data => {
         const sheetUrl = data.find((s: any) => s.key === 'GOOGLE_SHEETS_URL');
         if (sheetUrl) setUrl(sheetUrl.value);
       });
-  }, []);
+  }, [role]);
+
+  if (role !== 'Admin') {
+    return <Navigate to="/" replace />;
+  }
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(APPS_SCRIPT_CODE);
@@ -266,30 +272,22 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
     }
   };
 
-  if (role !== 'Admin') {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <div className="text-slate-500">Bạn không có quyền truy cập trang này.</div>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+      <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
         <div className="flex justify-between items-start mb-6">
           <div>
-            <h2 className="text-xl font-bold text-slate-800 mb-2">Kết nối Google Sheets</h2>
-            <p className="text-sm text-slate-500">
+            <h2 className="text-xl font-bold text-red-900 mb-2">Kết nối Google Sheets</h2>
+            <p className="text-sm text-slate-600">
               Dán đường link Web App URL từ Google Apps Script vào đây để đồng bộ dữ liệu tự động 2 chiều.
             </p>
           </div>
-          <button 
+          <button
             onClick={handleSync}
             disabled={syncStatus === 'syncing' || !url}
-            className="flex items-center gap-2 bg-slate-100 text-slate-700 px-4 py-2 rounded-xl text-sm font-medium hover:bg-slate-200 transition-colors disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-2 bg-red-50 text-red-700 border border-red-200 px-4 py-2 rounded-xl text-sm font-medium hover:bg-red-100 transition-colors disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={clsx("w-4 h-4", syncStatus === 'syncing' && "animate-spin")} />
+            <RefreshCw className={clsx('w-4 h-4', syncStatus === 'syncing' && 'animate-spin')} />
             {syncStatus === 'syncing' ? 'Đang tải...' : 'Tải dữ liệu từ Sheet'}
           </button>
         </div>
@@ -297,12 +295,12 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Web App URL</label>
-            <input 
-              type="text" 
+            <input
+              type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://script.google.com/macros/s/.../exec"
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all font-mono text-sm"
+              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none transition-all font-mono text-sm"
             />
           </div>
 
@@ -313,10 +311,10 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
               {syncStatus === 'success' && <span className="text-green-600 flex items-center gap-1 text-sm font-medium"><CheckCircle2 className="w-4 h-4" /> Đồng bộ dữ liệu thành công!</span>}
               {syncStatus === 'error' && <span className="text-red-600 flex items-center gap-1 text-sm font-medium"><AlertCircle className="w-4 h-4" /> Lỗi khi tải dữ liệu từ Sheet.</span>}
             </div>
-            <button 
+            <button
               onClick={handleSave}
               disabled={status === 'saving'}
-              className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-indigo-700 transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              className="bg-red-600 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-red-700 transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer shadow-sm"
             >
               <Save className="w-4 h-4" />
               {status === 'saving' ? 'Đang lưu...' : 'Lưu cài đặt'}
@@ -325,27 +323,27 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
         </div>
       </div>
 
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-        <h2 className="text-xl font-bold text-slate-800 mb-2">Đổi mật khẩu Admin</h2>
-        <p className="text-sm text-slate-500 mb-6">Thay đổi mật khẩu đăng nhập cho tài khoản Admin hiện tại.</p>
+      <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
+        <h2 className="text-xl font-bold text-red-900 mb-2">Đổi mật khẩu Admin</h2>
+        <p className="text-sm text-slate-600 mb-6">Thay đổi mật khẩu đăng nhập cho tài khoản Admin hiện tại.</p>
 
         <div className="space-y-4 max-w-md">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Mật khẩu mới</label>
-            <input 
-              type="password" 
+            <input
+              type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-red-500 outline-none"
             />
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Xác nhận mật khẩu</label>
-            <input 
-              type="password" 
+            <input
+              type="password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+              className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-red-500 outline-none"
             />
           </div>
 
@@ -356,10 +354,10 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
               {passStatus === 'success' && <span className="text-green-600 flex items-center gap-1 text-sm font-medium"><CheckCircle2 className="w-4 h-4" /> Đã đổi thành công!</span>}
               {passStatus === 'error' && <span className="text-red-600 flex items-center gap-1 text-sm font-medium"><AlertCircle className="w-4 h-4" /> Lỗi khi đổi mật khẩu.</span>}
             </div>
-            <button 
+            <button
               onClick={handleChangePassword}
               disabled={passStatus === 'saving'}
-              className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-indigo-700 transition-colors disabled:opacity-50 cursor-pointer"
+              className="bg-red-600 text-white px-6 py-2.5 rounded-xl font-medium hover:bg-red-700 transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
             >
               Cập nhật mật khẩu
             </button>
@@ -367,60 +365,22 @@ export default function Settings({ role, user }: { role: Role, user: any }) {
         </div>
       </div>
 
-      <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200 space-y-4">
+      <div className="bg-amber-50/60 p-6 rounded-2xl border border-amber-200 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="font-bold text-slate-800 text-lg">Mã Google Apps Script mới nhất</h3>
-            <p className="text-xs text-slate-500">Đã cập nhật lưu ngày vào làm (start_date) & ngày nghỉ việc (end_date).</p>
+            <h3 className="font-bold text-red-900 text-lg">Mã Google Apps Script mới nhất</h3>
+            <p className="text-xs text-slate-600">Đã cập nhật lưu ngày vào làm (start_date) & ngày nghỉ việc (end_date).</p>
           </div>
-          <button 
+          <button
             onClick={handleCopyCode}
-            className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer self-start sm:self-auto"
+            className="flex items-center gap-2 bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-red-700 transition-colors cursor-pointer self-start sm:self-auto"
           >
             {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             {copiedCode ? 'Đã sao chép!' : 'Sao chép mã Apps Script'}
           </button>
         </div>
 
-        <div className="text-xs text-slate-600 bg-white p-4 rounded-xl border border-slate-200 space-y-2">
+        <div className="text-xs text-slate-600 bg-white p-4 rounded-xl border border-amber-200 space-y-2">
           <div className="font-semibold text-slate-800">Các cột của trang tính "Nhan_Vien":</div>
           <div className="font-mono text-slate-700 bg-slate-50 p-2 rounded border border-slate-200 overflow-x-auto text-[11px]">
-            id | code | name | department | role | phone | password | start_date | end_date | is_hidden
-          </div>
-          <p className="text-slate-500">
-            * Ứng dụng tự động nhận diện cột kể cả khi bạn đặt tên là <code>start_date</code>, <code>ngay_vao_lam</code> hay <code>ngày vào làm</code>, <code>end_date</code> hay <code>ngày nghỉ việc</code>.
-          </p>
-          <p className="text-slate-500">
-            Sau khi cập nhật mã Apps Script mới lên Google Sheets, cần <strong>Deploy -&gt; New version</strong> để áp dụng.
-          </p>
-        </div>
-
-        <div>
-          <button 
-            onClick={() => setShowCode(!showCode)} 
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
-          >
-            <Code className="w-3.5 h-3.5" />
-            {showCode ? 'Ẩn mã Apps Script' : 'Xem toàn bộ mã Apps Script'}
-          </button>
-          {showCode && (
-            <pre className="mt-2 p-3 bg-slate-900 text-slate-100 rounded-xl text-xs overflow-x-auto max-h-64 font-mono">
-              {APPS_SCRIPT_CODE}
-            </pre>
-          )}
-        </div>
-
-        <div className="border-t border-slate-200 pt-4">
-          <h4 className="font-bold text-slate-800 text-sm mb-2">Các bước cập nhật trên Google Sheets:</h4>
-          <ol className="list-decimal list-inside space-y-2 text-xs text-slate-600">
-            <li>Mở file Google Sheets &gt; Vào <strong>Tiện ích mở rộng</strong> &gt; <strong>Apps Script</strong>.</li>
-            <li>Xóa mã cũ trong file <code className="bg-white px-1 py-0.5 rounded border border-slate-200">Mã.gs</code>, dán toàn bộ mã mới đã sao chép ở trên vào và bấm <strong>Lưu (Ctrl + S)</strong>.</li>
-            <li>Bấm <strong>Triển khai (Deploy)</strong> &gt; <strong>Quản lý công tác triển khai (Manage deployments)</strong>.</li>
-            <li>Bấm biểu tượng cây bút (Chỉnh sửa), chọn Phiên bản: <strong>Phiên bản mới (New version)</strong>.</li>
-            <li>Đảm bảo: Thực thi dưới tư cách: <strong>Tôi (Me)</strong> và Quyền truy cập: <strong>Bất kỳ ai (Anyone)</strong> &gt; Bấm <strong>Triển khai (Deploy)</strong>.</li>
-          </ol>
-        </div>
-      </div>
-    </div>
-  );
-}
+            id | code | name
