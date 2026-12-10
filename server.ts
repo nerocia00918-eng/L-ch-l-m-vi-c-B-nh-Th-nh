@@ -58,15 +58,6 @@ function triggerSync(immediate = false) {
         console.error('\n=============================================================');
         console.error('❌ LỖI ĐỒNG BỘ GOOGLE SHEETS: Phản hồi không phải là JSON hợp lệ.');
         console.error('Nội dung phản hồi (trích đoạn):', text.substring(0, 200) + '...');
-        console.error('👉 CÁCH KHẮC PHỤC:');
-        console.error('1. Mở lại Google Apps Script.');
-        console.error('2. Bấm "Triển khai" (Deploy) -> "Quản lý công tác triển khai" (Manage deployments).');
-        console.error('3. Bấm biểu tượng cây bút (Chỉnh sửa) ở góc phải.');
-        console.error('4. Đảm bảo 2 cài đặt sau CHÍNH XÁC:');
-        console.error('   - Thực thi dưới tư cách (Execute as): CHỌN "Tôi" (Me)');
-        console.error('   - Quyền truy cập (Who has access): CHỌN "Bất kỳ ai" (Anyone)');
-        console.error('5. Bấm "Triển khai" (Deploy) lại và copy link mới (phải có đuôi /exec).');
-        console.error('6. Dán link mới vào mục Cài đặt trong ứng dụng.');
         console.error('=============================================================\n');
       }
     } catch (err) {
@@ -110,6 +101,23 @@ function normalizeDepartmentServer(dept?: string): string {
   return String(dept).trim();
 }
 
+function normalizeDateOnly(raw?: any): string {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.substring(0, 10);
+  }
+  const dmyMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (dmyMatch) {
+    const day = dmyMatch[1].padStart(2, '0');
+    const month = dmyMatch[2].padStart(2, '0');
+    const year = dmyMatch[3];
+    return `${year}-${month}-${day}`;
+  }
+  return str;
+}
+
 async function loadFromGoogleSheets() {
   const url = getGoogleSheetsUrl();
   if (!url) return;
@@ -124,20 +132,24 @@ async function loadFromGoogleSheets() {
     } catch (parseError) {
       console.error('\n=============================================================');
       console.error('❌ LỖI KẾT NỐI GOOGLE SHEETS: URL trả về HTML thay vì JSON.');
-      console.error('Lỗi này xảy ra do cài đặt phân quyền lúc Deploy chưa chính xác.');
-      console.error('👉 CÁCH KHẮC PHỤC:');
-      console.error('1. Mở lại Google Apps Script.');
-      console.error('2. Bấm "Triển khai" (Deploy) -> "Quản lý công tác triển khai" (Manage deployments).');
-      console.error('3. Bấm biểu tượng cây bút (Chỉnh sửa) ở góc phải.');
-      console.error('4. Đảm bảo 2 cài đặt sau CHÍNH XÁC:');
-      console.error('   - Thực thi dưới tư cách (Execute as): CHỌN "Tôi" (Me)');
-      console.error('   - Quyền truy cập (Who has access): CHỌN "Bất kỳ ai" (Anyone)');
-      console.error('5. Bấm "Triển khai" (Deploy) lại và copy link mới (phải có đuôi /exec).');
       console.error('=============================================================\n');
       return;
     }
 
     if (data && data.employees) {
+      const dateMapByCode = new Map<string, { start_date: string; end_date: string }>();
+      if (Array.isArray(data.employeeDates)) {
+        data.employeeDates.forEach((row: any) => {
+          const cleanCode = String(row.code || '').trim().toUpperCase();
+          if (cleanCode) {
+            dateMapByCode.set(cleanCode, {
+              start_date: normalizeDateOnly(row.start_date),
+              end_date: normalizeDateOnly(row.end_date)
+            });
+          }
+        });
+      }
+
       db.transaction(() => {
         db.prepare('DELETE FROM employees').run();
         db.prepare('DELETE FROM shifts').run();
@@ -164,18 +176,25 @@ async function loadFromGoogleSheets() {
               password = '1234';
             }
 
-            const startDate = e.start_date ? String(e.start_date).trim() : '';
-            const endDate = e.end_date ? String(e.end_date).trim() : '';
+            const empCode = String(e.code || '').trim();
+            const storedDates = dateMapByCode.get(empCode.toUpperCase());
+
+            const startDate = (storedDates && storedDates.start_date)
+              ? storedDates.start_date
+              : normalizeDateOnly(e.start_date);
+
+            const endDate = (storedDates && storedDates.end_date)
+              ? storedDates.end_date
+              : normalizeDateOnly(e.end_date);
 
             let dept = normalizeDepartmentServer(e.department);
 
             let isHidden = (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true || String(e.is_hidden).toLowerCase() === 'true' || String(e.is_hidden).toLowerCase() === 'ẩn') ? 1 : 0;
-            // Safeguard: Quản lý and Admin department must NEVER be hidden on schedule
             if (role === 'Admin' || dept === 'Quản lý') {
               isHidden = 0;
             }
 
-            insertEmp.run(e.id, String(e.code || '').trim(), String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
+            insertEmp.run(e.id, empCode, String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
           });
 
           if (!hasAdmin) {
@@ -267,9 +286,9 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS announcements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    type TEXT, -- 'Highlight 1' (Admin), 'Highlight 2' (Tổ trưởng)
-    target_type TEXT, -- 'All', 'Department', 'Individual'
-    target_value TEXT, -- Department name or Employee ID
+    type TEXT,
+    target_type TEXT,
+    target_value TEXT,
     message TEXT,
     start_time TEXT,
     end_time TEXT,
@@ -313,7 +332,6 @@ db.exec(`
   );
 `);
 
-// Add password, start_date, end_date and is_hidden columns to employees if not exists
 try {
   db.exec('ALTER TABLE employees ADD COLUMN password TEXT');
 } catch (e) {}
@@ -327,12 +345,10 @@ try {
   db.exec('ALTER TABLE employees ADD COLUMN is_hidden INTEGER DEFAULT 0');
 } catch (e) {}
 
-// Always ensure all Management / Admin employees are NEVER hidden
 try {
   db.exec("UPDATE employees SET is_hidden = 0 WHERE role = 'Admin' OR department LIKE '%Quản%' OR department LIKE '%Admin%' OR department LIKE '%QL%' OR department LIKE '%Giám đốc%'");
 } catch (e) {}
 
-// Add start_time and end_time to announcements if not exists
 try {
   db.exec('ALTER TABLE announcements ADD COLUMN start_time TEXT');
 } catch (e) {}
@@ -355,14 +371,11 @@ try {
   db.exec('ALTER TABLE announcements ADD COLUMN created_at TEXT');
 } catch (e) {}
 
-// Set default password for existing admins
 db.prepare("UPDATE employees SET password = ? WHERE role = 'Admin' AND (password IS NULL OR password = '')").run('1234');
 
-// Seed initial tasks if empty
 const taskCount = db.prepare('SELECT COUNT(*) as count FROM tasks').get() as { count: number };
 if (taskCount.count === 0) {
   const insertTask = db.prepare('INSERT INTO tasks (department, name, color, text_color) VALUES (?, ?, ?, ?)');
-  // Default tasks for Bán hàng
   insertTask.run('Bán hàng', 'Trực cửa', '#4c1d95', '#ffffff');
   insertTask.run('Bán hàng', 'Hotline', '#16a34a', '#ffffff');
   insertTask.run('Bán hàng', 'Vệ sinh', '#2dd4bf', '#064e3b');
@@ -370,11 +383,8 @@ if (taskCount.count === 0) {
 
 try {
   db.exec('ALTER TABLE schedules ADD COLUMN note TEXT');
-} catch (e) {
-  // Ignore if column already exists
-}
+} catch (e) {}
 
-// Migrate OFF shift to 3 types of OFF
 try {
   const offShift = db.prepare('SELECT id FROM shifts WHERE name = ?').get('OFF');
   if (offShift) {
@@ -382,11 +392,8 @@ try {
     db.prepare('INSERT INTO shifts (name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?)').run('OFF phép', '00:00', '23:59', '#fef08a', '#854d0e');
     db.prepare('INSERT INTO shifts (name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?)').run('OFF không lương', '00:00', '23:59', '#fef08a', '#854d0e');
   }
-} catch (e) {
-  // Ignore
-}
+} catch (e) {}
 
-// Seed initial data if empty
 const employeeCount = db.prepare('SELECT COUNT(*) as count FROM employees').get() as { count: number };
 if (employeeCount.count === 0) {
   const insertEmployee = db.prepare('INSERT INTO employees (code, name, department, role, phone, password) VALUES (?, ?, ?, ?, ?, ?)');
@@ -420,7 +427,6 @@ async function startServer() {
 
   app.use(express.json());
 
-  // API Routes
   app.post('/api/login', (req, res) => {
     const { code, password } = req.body || {};
     const normalizedCode = String(code || '').trim();
@@ -448,7 +454,6 @@ async function startServer() {
 
   app.get('/api/employees', (req, res) => {
     const employees = db.prepare('SELECT * FROM employees').all() as any[];
-    // Ensure Quản lý & Admin department are always unhidden and cleanly named
     const sanitized = employees.map(emp => {
       const { password, ...rest } = emp;
       const d = (emp.department || '').trim().toLowerCase();
@@ -468,10 +473,11 @@ async function startServer() {
       const dept = normalizeDepartmentServer(department);
       const isMgmt = role === 'Admin' || dept === 'Quản lý';
       const hiddenVal = isMgmt ? 0 : (is_hidden ? 1 : 0);
-      const normalizedEndDate = end_date === '' || end_date === null || end_date === undefined ? '' : String(end_date).trim();
+      const normalizedStartDate = normalizeDateOnly(start_date);
+      const normalizedEndDate = normalizeDateOnly(end_date);
 
       const result = db.prepare('INSERT INTO employees (code, name, department, role, phone, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', normalizedEndDate, hiddenVal);
+        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', normalizedStartDate, normalizedEndDate, hiddenVal);
       const newEmployee = db.prepare('SELECT * FROM employees WHERE id = ?').get(result.lastInsertRowid);
       io.emit('employees:updated');
       triggerSync(true);
@@ -487,10 +493,11 @@ async function startServer() {
       const dept = normalizeDepartmentServer(department);
       const isMgmt = role === 'Admin' || dept === 'Quản lý';
       const hiddenVal = isMgmt ? 0 : (is_hidden ? 1 : 0);
-      const normalizedEndDate = end_date === '' || end_date === null || end_date === undefined ? '' : String(end_date).trim();
+      const normalizedStartDate = normalizeDateOnly(start_date);
+      const normalizedEndDate = normalizeDateOnly(end_date);
 
       db.prepare('UPDATE employees SET code = ?, name = ?, department = ?, role = ?, phone = ?, start_date = ?, end_date = ?, is_hidden = ? WHERE id = ?')
-        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', start_date || '', normalizedEndDate, hiddenVal, req.params.id);
+        .run(String(code || '').trim(), String(name || '').trim(), dept, role || 'Nhân viên', phone || '', normalizedStartDate, normalizedEndDate, hiddenVal, req.params.id);
       io.emit('employees:updated');
       io.emit('schedules:updated');
       triggerSync(true);
@@ -508,7 +515,6 @@ async function startServer() {
       const d = (emp.department || '').toLowerCase();
       const isMgmt = emp.role === 'Admin' || d.includes('quản') || d.includes('admin') || d.includes('ql') || d.includes('giám đốc');
       if (isMgmt) {
-        // Management employees can never be hidden
         db.prepare('UPDATE employees SET is_hidden = 0 WHERE id = ?').run(req.params.id);
         io.emit('employees:updated');
         io.emit('schedules:updated');
@@ -575,7 +581,6 @@ async function startServer() {
   app.post('/api/schedules', (req, res) => {
     const { date, employee_id, shift_id, task, status, note } = req.body;
 
-    // Check locked month
     const month = date.substring(0, 7);
     const isLocked = db.prepare('SELECT * FROM locked_months WHERE month = ?').get(month);
     if (isLocked) {
@@ -649,7 +654,6 @@ async function startServer() {
 
     let announcements;
     if (employee_id) {
-      // Get active announcements for a specific employee
       announcements = db.prepare(`
         SELECT a.*, e.name as creator_name, v.viewed_at
         FROM announcements a
@@ -663,7 +667,6 @@ async function startServer() {
         )
       `).all(employee_id, now, now, department, employee_id);
     } else {
-      // Admin/TL view all relevant announcements
       announcements = db.prepare(`
         SELECT a.*, e.name as creator_name
         FROM announcements a
@@ -872,8 +875,7 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  // Vite middleware for development
- const path = await import('path');
+  const path = await import('path');
   const fs = await import('fs');
   const distPath = path.resolve(process.cwd(), 'dist');
 
@@ -903,7 +905,7 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-const FINAL_PORT = Number(process.env.PORT) || PORT;
+  const FINAL_PORT = Number(process.env.PORT) || PORT;
   httpServer.listen(FINAL_PORT, '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${FINAL_PORT}`);
   });
