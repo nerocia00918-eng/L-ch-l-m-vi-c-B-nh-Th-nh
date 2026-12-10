@@ -666,12 +666,12 @@ export default function ScheduleView({ user }: { user: User | null }) {
     <div className="max-w-7xl mx-auto space-y-6 pb-20 md:pb-8">
       {/* Tết Banner */}
       <div
-        className="rounded-2xl border-2 border-[#f59e0b] shadow-sm px-5 py-4 text-center"
-        style={{ background: 'linear-gradient(135deg, #991b1b, #b91c1c)' }}
+        className="rounded-2xl border-2 border-amber-300 shadow-sm shadow-red-200 px-5 py-4 text-center"
+        style={{ background: 'linear-gradient(135deg, #dc2626, #ef4444, #dc2626)' }}
       >
-        <div className="text-amber-200 text-lg leading-none">🌸 🌼 🌸</div>
+        <div className="text-yellow-200 text-lg leading-none">🌸 🌼 🌸</div>
         <div className="mt-1 text-white font-black tracking-widest text-base sm:text-xl">LỊCH LÀM VIỆC • XUÂN ĐINH MÙI 2027</div>
-        <div className="mt-1 text-amber-100 text-xs sm:text-sm">Chúc mừng năm mới — An khang, thịnh vượng, vạn sự như ý</div>
+        <div className="mt-1 text-yellow-200 text-xs sm:text-sm">Chúc mừng năm mới — An khang, thịnh vượng, vạn sự như ý</div>
       </div>
       {/* Announcement Popup */}
       {activeAnnouncements.length > 0 && (
@@ -911,7 +911,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
           <table className="w-full border-collapse">
             <thead>
               <tr>
-                <th className="bg-gradient-to-r from-red-50 via-amber-50 to-red-50 p-4 border-b border-r border-amber-200/80 text-left w-64 sticky left-0 z-20">
+                <th className="bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 p-4 border-b border-r border-amber-200/80 text-left w-64 sticky left-0 z-20">
                   <span className="text-sm font-semibold text-slate-600 uppercase tracking-wider">Nhân viên / Staff</span>
                 </th>
                 {weekDays.map(day => (
@@ -919,7 +919,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
                     "p-3 border-b border-amber-200/80 text-center min-w-[120px]",
                     isSameDay(day, new Date())
                       ? "bg-amber-50/70 shadow-[inset_0_0_0_2px_#f59e0b]"
-                      : "bg-gradient-to-r from-red-50 via-amber-50 to-red-50"
+                      : "bg-gradient-to-r from-red-50 via-rose-50 to-amber-50"
                   )}>
                     <div className={clsx(
                       "text-xs font-medium uppercase",
@@ -969,10 +969,14 @@ export default function ScheduleView({ user }: { user: User | null }) {
                               </button>
                             </div>
                           </div>
-                        ) : (
+                        ) : (role === 'Admin' || role === 'Tổ trưởng') ? (
                           <>
                             Các nhân viên có thể đã được ẩn hoặc hệ thống chưa đồng bộ từ Google Sheets.<br />
                             Bạn có thể kiểm tra tab <strong>Nhân sự</strong> hoặc <strong>Cài đặt dữ liệu</strong>.
+                          </>
+                        ) : (
+                          <>
+                            Chưa có lịch làm việc hiển thị trong tuần này. Vui lòng chọn tuần khác hoặc liên hệ Quản lý.
                           </>
                         )}
                       </div>
@@ -986,8 +990,8 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
                   return (
                     <React.Fragment key={normDept}>
-                      <tr className="bg-gradient-to-r from-red-50 via-amber-50 to-red-50 border-y border-amber-200/80">
-                        <td colSpan={8} className="p-3 font-bold text-red-800 uppercase tracking-wider text-sm sticky left-0 z-20 bg-gradient-to-r from-red-50 via-amber-50 to-red-50">
+                      <tr className="bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 border-y border-amber-200/80">
+                        <td colSpan={8} className="p-3 font-bold text-red-600 uppercase tracking-wider text-sm sticky left-0 z-20 bg-gradient-to-r from-red-50 via-rose-50 to-amber-50">
                           Bộ phận: {displayDeptName}
                         </td>
                       </tr>
@@ -1113,10 +1117,14 @@ export default function ScheduleView({ user }: { user: User | null }) {
                       </button>
                     </div>
                   </div>
-                ) : (
+                ) : (role === 'Admin' || role === 'Tổ trưởng') ? (
                   <>
                     Các nhân viên có thể đã được ẩn hoặc hệ thống chưa đồng bộ từ Google Sheets.<br />
                     Bạn có thể kiểm tra tab Nhân sự hoặc Cài đặt dữ liệu.
+                  </>
+                ) : (
+                  <>
+                    Chưa có lịch làm việc hiển thị trong tuần này. Vui lòng chọn tuần khác hoặc liên hệ Quản lý.
                   </>
                 )}
               </div>
@@ -1134,7 +1142,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
               )}>
                 <div className={clsx(
                   "p-3 border-b border-amber-200/80 flex items-center justify-between",
-                  isToday ? "bg-amber-50/70" : "bg-gradient-to-r from-red-50 via-amber-50 to-red-50"
+                  isToday ? "bg-amber-50/70" : "bg-gradient-to-r from-red-50 via-rose-50 to-amber-50"
                 )}>
                   <div className="flex items-center gap-2">
                     <CalendarIcon className={clsx("w-4 h-4", isToday ? "text-red-700" : "text-slate-500")} />
@@ -1152,7 +1160,7 @@ export default function ScheduleView({ user }: { user: User | null }) {
 
                     return (
                       <React.Fragment key={normDept}>
-                        <div className="bg-slate-100/80 px-4 py-2 text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center justify-between">
+                        <div className="bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 px-4 py-2 text-xs font-bold text-red-600 uppercase tracking-wider flex items-center justify-between">
                           <span>{displayDeptName}</span>
                           <span className="text-[10px] text-slate-400 font-normal">{deptEmps.length} nhân sự</span>
                         </div>
