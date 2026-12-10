@@ -873,19 +873,37 @@ async function startServer() {
   });
 
   // Vite middleware for development
-  if (process.env.NODE_ENV !== 'production') {
+ const path = await import('path');
+  const fs = await import('fs');
+  const distPath = path.resolve(process.cwd(), 'dist');
+
+  if (process.env.NODE_ENV === 'production' || fs.existsSync(distPath)) {
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+          }
+        },
+      })
+    );
+
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+        return next();
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    app.use(express.static('dist'));
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  const FINAL_PORT = Number(process.env.PORT) || PORT;
+  httpServer.listen(FINAL_PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://localhost:${FINAL_PORT}`);
   });
-}
-
-startServer();
