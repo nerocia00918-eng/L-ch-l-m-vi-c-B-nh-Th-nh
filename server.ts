@@ -903,7 +903,10 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const FINAL_PORT = Number(process.env.PORT) || PORT;
+const FINAL_PORT = Number(process.env.PORT) || PORT;
   httpServer.listen(FINAL_PORT, '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${FINAL_PORT}`);
   });
+}
+
+startServer();
