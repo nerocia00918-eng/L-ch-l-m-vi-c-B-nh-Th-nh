@@ -825,11 +825,12 @@ async function startServer() {
     res.json(settings);
   });
 
-  app.post('/api/settings', (req, res) => {
+app.post('/api/settings', async (req, res) => {
     const { key, value } = req.body;
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
     if (key === 'GOOGLE_SHEETS_URL' && value) {
-      loadFromGoogleSheets();
+      await loadFromGoogleSheets();
+      triggerSync(true);
     }
     res.json({ success: true });
   });
