@@ -9,6 +9,13 @@ dotenv.config();
 
 const db = new Database('schedule.db');
 
+function parsePositiveId(raw: any): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(String(raw).trim());
+  if (!Number.isInteger(num) || num <= 0) return null;
+  return num;
+}
+
 function getGoogleSheetsUrl() {
   if (process.env.GOOGLE_SHEETS_URL && process.env.GOOGLE_SHEETS_URL.trim()) {
     return process.env.GOOGLE_SHEETS_URL.trim();
@@ -146,26 +153,42 @@ async function loadFromGoogleSheets() {
         });
       }
 
+      let hadDuplicateScheduleId = false;
+
       db.transaction(() => {
+        db.prepare('DELETE FROM announcement_views').run();
+        db.prepare('DELETE FROM schedules').run();
+        db.prepare('DELETE FROM leave_requests').run();
+        db.prepare('DELETE FROM announcements').run();
         db.prepare('DELETE FROM employees').run();
         db.prepare('DELETE FROM shifts').run();
-        db.prepare('DELETE FROM schedules').run();
         db.prepare('DELETE FROM locked_months').run();
-        db.prepare('DELETE FROM announcements').run();
-        db.prepare('DELETE FROM leave_requests').run();
         db.prepare('DELETE FROM tasks').run();
 
+        const usedEmpIds = new Set<number>();
+        const usedCodes = new Set<string>();
+
         if (data.employees.length > 0) {
-          const insertEmp = db.prepare('INSERT INTO employees (id, code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+          const insertEmpWithId = db.prepare('INSERT INTO employees (id, code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+          const insertEmpAutoId = db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+
           let hasAdmin = false;
           data.employees.forEach((e: any) => {
+            const rawCode = String(e.code || '').trim();
+            if (!rawCode) return;
+            const upperCode = rawCode.toUpperCase();
+            if (usedCodes.has(upperCode)) return;
+            usedCodes.add(upperCode);
+
             let role = String(e.role || 'Nhân viên').trim();
-            if (role.toLowerCase() === 'admin' || String(e.code || '').trim().toUpperCase() === 'ADMIN') {
+            if (role.toLowerCase() === 'admin' || upperCode === 'ADMIN') {
               role = 'Admin';
               hasAdmin = true;
+            } else if (role.toLowerCase() === 'tổ trưởng') {
+              role = 'Tổ trưởng';
+            } else if (role.toLowerCase() === 'nhân viên') {
+              role = 'Nhân viên';
             }
-            else if (role.toLowerCase() === 'tổ trưởng') role = 'Tổ trưởng';
-            else if (role.toLowerCase() === 'nhân viên') role = 'Nhân viên';
 
             const rawPass = e.password ?? e.pass ?? e.mat_khau ?? '';
             let password = String(rawPass).trim().replace(/^'+/, '');
@@ -173,73 +196,161 @@ async function loadFromGoogleSheets() {
               password = '1234';
             }
 
-            const empCode = String(e.code || '').trim();
-            const storedDates = dateMapByCode.get(empCode.toUpperCase());
-
+            const storedDates = dateMapByCode.get(upperCode);
             const startDate = (storedDates && storedDates.start_date)
               ? storedDates.start_date
               : normalizeDateOnly(e.start_date);
-
             const endDate = (storedDates && storedDates.end_date)
               ? storedDates.end_date
               : normalizeDateOnly(e.end_date);
 
-            let dept = normalizeDepartmentServer(e.department);
-
+            const dept = normalizeDepartmentServer(e.department);
             let isHidden = (e.is_hidden === 1 || e.is_hidden === '1' || e.is_hidden === true || String(e.is_hidden).toLowerCase() === 'true' || String(e.is_hidden).toLowerCase() === 'ẩn') ? 1 : 0;
             if (role === 'Admin' || dept === 'Quản lý') {
               isHidden = 0;
             }
 
-            insertEmp.run(e.id, empCode, String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
+            const empId = parsePositiveId(e.id);
+            if (empId && !usedEmpIds.has(empId)) {
+              usedEmpIds.add(empId);
+              insertEmpWithId.run(empId, rawCode, String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
+            } else {
+              insertEmpAutoId.run(rawCode, String(e.name || '').trim(), dept, role, e.phone || '', password, startDate, endDate, isHidden);
+            }
           });
 
-          if (!hasAdmin) {
-            const insertDefaultAdmin = db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            insertDefaultAdmin.run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234', '', '', 0);
+          if (!hasAdmin && !usedCodes.has('ADMIN')) {
+            db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234', '', '', 0);
           }
         } else {
-          const insertDefaultAdmin = db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-          insertDefaultAdmin.run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234', '', '', 0);
+          db.prepare('INSERT INTO employees (code, name, department, role, phone, password, start_date, end_date, is_hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run('ADMIN', 'Quản trị viên', 'Quản lý', 'Admin', '0999999999', '1234', '', '', 0);
         }
 
+        const usedShiftIds = new Set<number>();
         if (data.shifts && data.shifts.length > 0) {
-          const insertShift = db.prepare('INSERT INTO shifts (id, name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?, ?)');
-          data.shifts.forEach((s: any) => insertShift.run(s.id, s.name, s.start_time, s.end_time, s.color, s.text_color));
+          const insertShiftWithId = db.prepare('INSERT INTO shifts (id, name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?, ?)');
+          const insertShiftAutoId = db.prepare('INSERT INTO shifts (name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?)');
+
+          data.shifts.forEach((s: any) => {
+            if (!s || !String(s.name || '').trim()) return;
+            const shiftId = parsePositiveId(s.id);
+            if (shiftId && !usedShiftIds.has(shiftId)) {
+              usedShiftIds.add(shiftId);
+              insertShiftWithId.run(shiftId, String(s.name).trim(), s.start_time || '08:00', s.end_time || '17:00', s.color || '#e0f2fe', s.text_color || '#0369a1');
+            } else {
+              insertShiftAutoId.run(String(s.name).trim(), s.start_time || '08:00', s.end_time || '17:00', s.color || '#e0f2fe', s.text_color || '#0369a1');
+            }
+          });
         }
 
+        // Nạp schedules: nếu id trùng hoặc không hợp lệ -> bỏ id cũ để SQLite tự cấp id mới
+        const usedScheduleIds = new Set<number>();
         if (data.schedules && data.schedules.length > 0) {
-          const insertSched = db.prepare('INSERT INTO schedules (id, date, employee_id, shift_id, task, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)');
-          data.schedules.forEach((s: any) => insertSched.run(s.id, s.date, s.employee_id, s.shift_id, s.task, s.status, s.note));
+          const insertSchedWithId = db.prepare('INSERT INTO schedules (id, date, employee_id, shift_id, task, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)');
+          const insertSchedAutoId = db.prepare('INSERT INTO schedules (date, employee_id, shift_id, task, status, note) VALUES (?, ?, ?, ?, ?, ?)');
+
+          data.schedules.forEach((s: any) => {
+            if (!s) return;
+            const schedDate = normalizeDateOnly(s.date);
+            const empId = parsePositiveId(s.employee_id);
+            const shiftId = parsePositiveId(s.shift_id);
+            if (!schedDate || !empId || !shiftId) return;
+
+            const schedId = parsePositiveId(s.id);
+            if (schedId && !usedScheduleIds.has(schedId)) {
+              usedScheduleIds.add(schedId);
+              insertSchedWithId.run(schedId, schedDate, empId, shiftId, s.task || '', s.status || 'Draft', s.note || '');
+            } else {
+              if (schedId && usedScheduleIds.has(schedId)) {
+                hadDuplicateScheduleId = true;
+              }
+              insertSchedAutoId.run(schedDate, empId, shiftId, s.task || '', s.status || 'Draft', s.note || '');
+            }
+          });
         }
 
         if (data.lockedMonths && data.lockedMonths.length > 0) {
-          const insertLock = db.prepare('INSERT INTO locked_months (month) VALUES (?)');
-          data.lockedMonths.forEach((l: any) => insertLock.run(l.month));
+          const insertLock = db.prepare('INSERT OR IGNORE INTO locked_months (month) VALUES (?)');
+          data.lockedMonths.forEach((l: any) => {
+            if (l && l.month) insertLock.run(String(l.month).trim());
+          });
         }
 
+        const usedAnnIds = new Set<number>();
         if (data.announcements && data.announcements.length > 0) {
-          const insertAnn = db.prepare('INSERT INTO announcements (id, type, target_type, target_value, message, start_time, end_time, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-          data.announcements.forEach((a: any) => insertAnn.run(a.id, a.type, a.target_type, a.target_value, a.message, a.start_time, a.end_time, a.created_by, a.created_at));
+          const insertAnnWithId = db.prepare('INSERT INTO announcements (id, type, target_type, target_value, message, start_time, end_time, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+          const insertAnnAutoId = db.prepare('INSERT INTO announcements (type, target_type, target_value, message, start_time, end_time, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+
+          data.announcements.forEach((a: any) => {
+            if (!a || !a.message) return;
+            const createdBy = parsePositiveId(a.created_by) || 1;
+            const annId = parsePositiveId(a.id);
+            if (annId && !usedAnnIds.has(annId)) {
+              usedAnnIds.add(annId);
+              insertAnnWithId.run(annId, a.type || 'Info', a.target_type || 'All', a.target_value || '', a.message, a.start_time || '', a.end_time || '', createdBy, a.created_at || new Date().toISOString());
+            } else {
+              insertAnnAutoId.run(a.type || 'Info', a.target_type || 'All', a.target_value || '', a.message, a.start_time || '', a.end_time || '', createdBy, a.created_at || new Date().toISOString());
+            }
+          });
         }
 
-        db.prepare('DELETE FROM announcement_views').run();
         if (data.announcementViews && data.announcementViews.length > 0) {
-          const insertView = db.prepare('INSERT INTO announcement_views (announcement_id, employee_id, viewed_at) VALUES (?, ?, ?)');
-          data.announcementViews.forEach((v: any) => insertView.run(v.announcement_id, v.employee_id, v.viewed_at));
+          const insertView = db.prepare('INSERT OR IGNORE INTO announcement_views (announcement_id, employee_id, viewed_at) VALUES (?, ?, ?)');
+          data.announcementViews.forEach((v: any) => {
+            const annId = parsePositiveId(v.announcement_id);
+            const empId = parsePositiveId(v.employee_id);
+            if (annId && empId) {
+              insertView.run(annId, empId, v.viewed_at || new Date().toISOString());
+            }
+          });
         }
 
+        const usedLeaveIds = new Set<number>();
         if (data.leaveRequests && data.leaveRequests.length > 0) {
-          const insertLeave = db.prepare('INSERT INTO leave_requests (id, employee_id, date, shift_id, reason, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
-          data.leaveRequests.forEach((l: any) => insertLeave.run(l.id, l.employee_id, l.date, l.shift_id, l.reason, l.status, l.created_at));
+          const insertLeaveWithId = db.prepare('INSERT INTO leave_requests (id, employee_id, date, shift_id, reason, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+          const insertLeaveAutoId = db.prepare('INSERT INTO leave_requests (employee_id, date, shift_id, reason, status, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+
+          data.leaveRequests.forEach((l: any) => {
+            const empId = parsePositiveId(l.employee_id);
+            const shiftId = parsePositiveId(l.shift_id);
+            const leaveDate = normalizeDateOnly(l.date);
+            if (!empId || !shiftId || !leaveDate) return;
+
+            const leaveId = parsePositiveId(l.id);
+            if (leaveId && !usedLeaveIds.has(leaveId)) {
+              usedLeaveIds.add(leaveId);
+              insertLeaveWithId.run(leaveId, empId, leaveDate, shiftId, l.reason || '', l.status || 'Chờ duyệt', l.created_at || new Date().toISOString());
+            } else {
+              insertLeaveAutoId.run(empId, leaveDate, shiftId, l.reason || '', l.status || 'Chờ duyệt', l.created_at || new Date().toISOString());
+            }
+          });
         }
 
+        const usedTaskIds = new Set<number>();
         if (data.tasks && data.tasks.length > 0) {
-          const insertTask = db.prepare('INSERT INTO tasks (id, department, name, color, text_color) VALUES (?, ?, ?, ?, ?)');
-          data.tasks.forEach((t: any) => insertTask.run(t.id, t.department, t.name, t.color, t.text_color));
+          const insertTaskWithId = db.prepare('INSERT INTO tasks (id, department, name, color, text_color) VALUES (?, ?, ?, ?, ?)');
+          const insertTaskAutoId = db.prepare('INSERT INTO tasks (department, name, color, text_color) VALUES (?, ?, ?, ?)');
+
+          data.tasks.forEach((t: any) => {
+            if (!t || !String(t.name || '').trim()) return;
+            const taskId = parsePositiveId(t.id);
+            if (taskId && !usedTaskIds.has(taskId)) {
+              usedTaskIds.add(taskId);
+              insertTaskWithId.run(taskId, t.department || 'Bán hàng', String(t.name).trim(), t.color || '#4c1d95', t.text_color || '#ffffff');
+            } else {
+              insertTaskAutoId.run(t.department || 'Bán hàng', String(t.name).trim(), t.color || '#4c1d95', t.text_color || '#ffffff');
+            }
+          });
         }
       })();
+
       console.log('Successfully loaded data from Google Sheets');
+      if (hadDuplicateScheduleId) {
+        console.log('⚠️ Phát hiện schedules trùng id trên Sheets, đã tự cấp id mới và đồng bộ lại...');
+        triggerSync(true);
+      }
     }
   } catch (err) {
     console.error('Failed to load from Google Sheets:', err);
@@ -381,11 +492,11 @@ if (employeeCount.count === 0) {
   const insertShift = db.prepare('INSERT INTO shifts (name, start_time, end_time, color, text_color) VALUES (?, ?, ?, ?, ?)');
   insertShift.run('SÁNG', '08:30', '17:30', '#e0f2fe', '#0369a1');
   insertShift.run('CHIỀU', '13:30', '21:00', '#ffedd5', '#c2410c');
-  insertShift.run('LỠ', '10:00', '19:00', '#d6c4b5', '#4a3b32'); 
-  insertShift.run('OFF TUẦN', '00:00', '23:59', '#fef08a', '#854d0e'); 
-  insertShift.run('OFF PHÉP', '00:00', '23:59', '#fef08a', '#854d0e'); 
-  insertShift.run('OFF KHÔNG LƯƠNG', '00:00', '23:59', '#fef08a', '#854d0e'); 
-  insertShift.run('TĂNG CA', '08:30', '21:00', '#ef4444', '#ffffff'); 
+  insertShift.run('LỠ', '10:00', '19:00', '#d6c4b5', '#4a3b32');
+  insertShift.run('OFF TUẦN', '00:00', '23:59', '#fef08a', '#854d0e');
+  insertShift.run('OFF PHÉP', '00:00', '23:59', '#fef08a', '#854d0e');
+  insertShift.run('OFF KHÔNG LƯƠNG', '00:00', '23:59', '#fef08a', '#854d0e');
+  insertShift.run('TĂNG CA', '08:30', '21:00', '#ef4444', '#ffffff');
 }
 
 async function startServer() {
@@ -825,7 +936,7 @@ async function startServer() {
     res.json(settings);
   });
 
-app.post('/api/settings', async (req, res) => {
+  app.post('/api/settings', async (req, res) => {
     const { key, value } = req.body;
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
     if (key === 'GOOGLE_SHEETS_URL' && value) {
